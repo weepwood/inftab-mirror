@@ -1,3 +1,4 @@
+import { openLaunchpad, openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 
 // Geometry and semantics, rather than machine-dependent font/pixel snapshots.
@@ -17,45 +18,26 @@ for (const viewport of [
     await page.setViewportSize(viewport)
     await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showClock: true, showSearchBar: true })))
     await page.goto('/')
-    await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
-
-    await expect(page.locator('.home-clock')).toHaveCount(1)
-    const geometry = await page.evaluate(() => {
-      const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
-      const search = bounds('.search-box')
-      const grid = bounds('.shortcut-grid-wrap')
-      const clock = bounds('.home-clock')
-      const toolbar = bounds('.home-actions')
-      const pager = bounds('.page-dots')
-      return {
-        viewportWidth: innerWidth,
-        contentWidth: document.documentElement.scrollWidth,
-        searchCenter: search.x + search.width / 2,
-        clockCenter: clock.x + clock.width / 2,
-        clockVisible: clock.height > 0,
-        clockBottom: clock.bottom,
-        toolbarBottom: toolbar.bottom,
-        searchTop: search.top,
-        searchBottom: search.bottom,
-        gridTop: grid.top,
-        gridBottom: grid.bottom,
-        pagerTop: pager.top,
-        pagerBottom: pager.bottom,
-      }
-    })
-    expect(geometry.contentWidth).toBeLessThanOrEqual(viewport.width)
-    expect(Math.abs(geometry.searchCenter - viewport.width / 2)).toBeLessThan(1)
-    expect(geometry.searchTop).toBeGreaterThan(geometry.toolbarBottom)
-    if (viewport.height > 560) {
-      expect(geometry.clockVisible).toBe(true)
-      expect(Math.abs(geometry.clockCenter - geometry.searchCenter)).toBeLessThan(1)
-      expect(geometry.searchTop).toBeGreaterThan(geometry.clockBottom)
-    } else {
-      expect(geometry.clockVisible).toBe(false)
-    }
-    expect(geometry.gridTop).toBeGreaterThan(geometry.searchBottom)
-    expect(geometry.pagerTop).toBeGreaterThanOrEqual(geometry.gridBottom)
-    expect(geometry.pagerBottom).toBeLessThan(viewport.height - 24)
+    const bar = page.locator('.menu-bar')
+    const clock = bar.locator('.home-clock')
+    await expect(clock).toBeVisible()
+    await expect(page.locator('.desktop-surface')).toBeVisible()
+    await expect(page.locator('.search-box')).toBeVisible()
+    const menu = (await bar.boundingBox())!
+    const search = (await page.locator('.search-box').boundingBox())!
+    const time = (await clock.boundingBox())!
+    expect(time.x + time.width).toBeLessThanOrEqual(viewport.width)
+    expect(time.y + time.height).toBeLessThanOrEqual(menu.height)
+    expect(search.y).toBeGreaterThanOrEqual(menu.height)
+    expect(search.x + search.width).toBeLessThanOrEqual(viewport.width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+    await openLaunchpad(page)
+    await expect(page.locator('.search-area')).toHaveCount(0)
+    const pages = (await page.locator('.launchpad-pages').boundingBox())!
+    const pager = (await page.locator('.page-dots').boundingBox())!
+    expect(pages.y).toBeGreaterThan(menu.height)
+    expect(pager.y).toBeGreaterThanOrEqual(pages.y + pages.height - 1)
+    expect(pager.y + pager.height).toBeLessThan(viewport.height - 24)
   })
 }
 
@@ -66,13 +48,16 @@ test('tall calendar presets remain scrollable instead of clipping the mobile lau
   })
   await page.goto('/')
   await expect(page.locator('.home-widget-calendar')).toBeVisible()
-  const home = page.locator('main.home')
-  await expect(home).toHaveCSS('overflow-y', 'auto')
+  const shelf = page.locator('.home-widget-shelf')
+  await expect(shelf).toHaveCSS('overflow-y', 'auto')
   await expect(page.locator('.search-area')).toBeVisible()
-  await expect.poll(() => home.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0)
-  await home.evaluate(element => { element.scrollTop = element.scrollHeight })
-  await expect.poll(() => home.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
-  await page.locator('.page-dots').scrollIntoViewIfNeeded()
+  const cards = await shelf.locator('.home-widget-card').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()))
+  expect(cards.length).toBeGreaterThan(1)
+  expect(cards[1]!.y).toBeGreaterThanOrEqual(cards[0]!.bottom)
+  await shelf.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await expect.poll(() => shelf.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  expect(await page.locator('.mac-shell').evaluate(el=>el.scrollTop)).toBe(0)
+  await openLaunchpad(page)
   const pager = await page.locator('.page-dots').boundingBox()
   expect(pager!.y).toBeGreaterThanOrEqual(0)
   expect(pager!.y + pager!.height).toBeLessThanOrEqual(640)
@@ -84,6 +69,7 @@ test('responsive columns do not overwrite the saved desktop grid or icon prefere
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/')
+  await openLaunchpad(page)
   const grid = page.locator('.shortcut-page[aria-hidden="false"]')
   const columns = () => grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   await expect.poll(columns).toBe(8)
@@ -102,13 +88,14 @@ test('responsive columns do not overwrite the saved desktop grid or icon prefere
 test('settings navigation stays below its measured header and switches remain keyboard operable', async ({ page }) => {
   await page.addInitScript(() => { if (!localStorage.getItem('inftab.preferences.v1')) localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showClock: true, showSearchBar: true })) })
   await page.goto('/')
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const panel = page.getByRole('dialog', { name: '设置' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openSystemSettings(page)
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
   const nav = panel.getByRole('navigation', { name: '设置分区' })
-  await nav.getByRole('button', { name: '首页', exact: true }).click()
-  await expect(nav.getByRole('button', { name: '首页', exact: true })).toHaveAttribute('aria-current', 'true')
+  await nav.getByRole('button', { name: '快捷入口', exact: true }).click()
+  await expect(nav.getByRole('button', { name: '快捷入口', exact: true })).toHaveAttribute('aria-current', 'true')
   await expect.poll(async () => {
-    const header = await panel.locator('.panel-header').boundingBox()
+    const header = await panel.locator('.window-title').boundingBox()
     const navigation = await nav.boundingBox()
     return Math.abs(navigation!.y - (header!.y + header!.height))
   }).toBeLessThan(2)
@@ -126,6 +113,7 @@ test('settings navigation stays below its measured header and switches remain ke
   await expect(page.locator('.home-clock')).toHaveCount(0)
   await page.keyboard.press('Space')
   await expect(clockToggle).toBeChecked()
+  await nav.getByRole('button', { name: '墙纸', exact: true }).click()
   await expect(panel.getByRole('button', { name: '雾林', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await panel.getByRole('button', { name: '海面', exact: true }).click()
   await expect(panel.getByRole('button', { name: '海面', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -135,8 +123,9 @@ test('settings navigation stays below its measured header and switches remain ke
 test('dark surfaces and the teleported engine menu share the same theme tokens', async ({ page }) => {
   await page.addInitScript(() => { if (!localStorage.getItem('inftab.preferences.v1')) localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showClock: true, showSearchBar: true })) })
   await page.goto('/')
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const panel = page.getByRole('dialog', { name: '设置' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openSystemSettings(page)
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await panel.getByRole('combobox', { name: '颜色主题' }).selectOption('dark')
   await expect(page.locator('main.home')).toHaveClass(/theme-dark/)
   await expect.poll(() => panel.locator('.settings-section').first().evaluate((element) => getComputedStyle(element).backgroundColor))
@@ -149,7 +138,7 @@ test('dark surfaces and the teleported engine menu share the same theme tokens',
   expect(surfaces.panel).not.toBe(surfaces.card)
   expect(surfaces.card).not.toBe('rgb(255, 255, 255)')
   expect(surfaces.field).not.toBe('rgb(255, 255, 255)')
-  await panel.getByRole('button', { name: '关闭', exact: true }).click()
+  await panel.getByRole('button', { name: '关闭窗口', exact: true }).click()
   await page.getByRole('button', { name: '当前搜索引擎：Baidu' }).click()
   const menu = page.getByRole('listbox', { name: '选择搜索引擎' })
   await expect(menu).toHaveClass(/theme-dark/)

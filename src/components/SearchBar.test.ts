@@ -13,18 +13,15 @@ afterEach(() => {
 })
 
 describe('SearchBar keyboard navigation', () => {
-  it('offers a non-submitting back action only during local search', async () => {
+  it('closes the teleported engine menu when a shell modal opens', async () => {
     wrapper = mount(SearchBar, {
       props: { modelValue: '保留的查询', engine: 'baidu', mode: 'html', visibleModes: [] },
     })
-    expect(wrapper.find('.local-search-back').exists()).toBe(false)
-    await wrapper.setProps({ localSearch: true })
-    const back = wrapper.get('[aria-label="退出快捷入口搜索"]')
-    expect(back.attributes('type')).toBe('button')
-    await back.trigger('click')
-    expect(wrapper.emitted('exitLocalSearch')).toEqual([[]])
+    await wrapper.get('.engine-picker').trigger('click')
+    expect(document.body.querySelector('.engine-menu')).not.toBeNull()
+    await wrapper.setProps({ blocked: true })
+    expect(document.body.querySelector('.engine-menu')).toBeNull()
     expect(wrapper.emitted('search')).toBeUndefined()
-    expect(wrapper.find('.engine-picker').exists()).toBe(false)
   })
 
   it('does not submit a query when Enter confirms an IME composition candidate', async () => {
@@ -58,7 +55,7 @@ describe('SearchBar keyboard navigation', () => {
     expect(wrapper.emitted('search')).toBeUndefined()
   })
 
-  it('offers quick translation only when there is a query and outside local search', async () => {
+  it('offers quick translation only when there is a query', async () => {
     wrapper = mount(SearchBar, {
       props: { modelValue: '', engine: 'baidu', mode: 'html', visibleModes: [] },
     })
@@ -73,9 +70,6 @@ describe('SearchBar keyboard navigation', () => {
     expect(wrapper.get('[role="status"] button').text()).toBe('重新加载页面')
     await wrapper.get('.quick-translate').trigger('click')
     expect(wrapper.find('[role="status"]').exists()).toBe(false)
-
-    await wrapper.setProps({ localSearch: true })
-    expect(wrapper.find('.quick-translate').exists()).toBe(false)
   })
 
   it('shows localized search categories while retaining stable mode IDs', async () => {
@@ -276,21 +270,4 @@ describe('SearchBar keyboard navigation', () => {
 
     expect(wrapper.get('.engine-initial').text()).toBe('🔎')
   })
-})
-
-
-it('keeps IME ArrowDown inside the local search input rather than moving into results', async () => {
-  wrapper = mount(SearchBar, {
-    attachTo: document.body,
-    props: { modelValue: '', engine: 'baidu', mode: 'html', visibleModes: [], localSearch: true },
-    slots: { 'local-results': '<button class="local-search-result" type="button">Result</button>' },
-  })
-  const input = wrapper.get<HTMLInputElement>('input[type="search"]')
-  input.element.focus()
-  await input.trigger('compositionstart')
-  await input.trigger('keydown', { key: 'ArrowDown', isComposing: true })
-  expect(document.activeElement).toBe(input.element)
-  await input.trigger('compositionend')
-  await input.trigger('keydown', { key: 'ArrowDown' })
-  expect(document.activeElement).toBe(wrapper.get('.local-search-result').element)
 })

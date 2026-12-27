@@ -1,3 +1,4 @@
+import { openLaunchpad } from './shell'
 import { expect, test, type Page } from '@playwright/test'
 import { maxDockItems } from '../src/types'
 
@@ -22,6 +23,7 @@ test('shortcut menus skip disabled Dock actions and return focus on Escape', asy
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ dockItemIds: shortcuts.slice(1).map((item) => item.id) }))
   }, maxDockItems)
   await page.goto('/')
+  await openLaunchpad(page)
 
   const opener = page.locator('.shortcut-page[aria-hidden="false"] [data-item-id="example-0"] .shortcut-open')
   await opener.focus()
@@ -51,6 +53,7 @@ test('folders focus the first saved shortcut and restore focus after closing', a
     localStorage.setItem('inftab.launcher-order.v1', JSON.stringify(['work']))
   })
   await page.goto('/')
+  await openLaunchpad(page)
 
   const opener = page.getByRole('button', { name: '打开Work', exact: true })
   await opener.click()

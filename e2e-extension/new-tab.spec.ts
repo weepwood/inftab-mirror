@@ -1,3 +1,4 @@
+import { openSystemSettings, openLaunchpad } from '../e2e/shell'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -29,11 +30,11 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
     await expect(page.getByRole('heading', { name: 'Infinity 新标签页' })).toBeVisible()
 
     await expect(page.locator('.inftab-pwa-control, link[rel=manifest]')).toHaveCount(0)
-    await expect(page.locator('.home-clock')).toHaveCount(0)
+    await expect(page.locator('.menu-bar .home-clock')).toBeVisible()
     await expect(page.locator('.search-area')).toHaveCount(0)
-    await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+    await openSystemSettings(page, 'search')
     await page.getByLabel('显示搜索栏').check()
-    await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+    await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
     await page.route('https://translate.google.com/**', (route) => route.fulfill({
       contentType: 'text/html',
       body: '<title>Translation test</title>',
@@ -74,7 +75,7 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
     expect(extensionState[5]).toBe(false)
     expect(extensionState[6]).toBe(false)
 
-    await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+    await openSystemSettings(page, 'home')
     await page.getByRole('button', { name: /添加快捷入口/ }).click()
     const dialog = page.locator('.shortcut-dialog')
     await expect(dialog.getByRole('button', { name: '从打开的标签页导入' })).toBeVisible()
@@ -83,25 +84,25 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
     await dialog.getByPlaceholder('https://example.com').fill('https://extension.example/')
     await dialog.getByRole('button', { name: '保存' }).click()
     await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))).toContain('Extension E2E')
-    await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+    await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
     await page.keyboard.press('Control+f')
-    const localSearch = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+    const localSearch = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
     await localSearch.fill('Extension E2E')
     await expect(page.getByRole('option', { name: /Extension E2E/ })).toBeVisible()
     await page.reload()
     await page.keyboard.press('Control+f')
-    await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Extension E2E')
+    await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Extension E2E')
     await expect(page.getByRole('option', { name: /Extension E2E/ })).toBeVisible()
 
     await page.keyboard.press('Escape')
-    await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+    await openSystemSettings(page, 'home')
     await page.getByRole('button', { name: '新建文件夹' }).click()
     const folderEditor = page.getByRole('dialog', { name: '新建文件夹' })
     await folderEditor.getByLabel('文件夹名称').fill('扩展工作')
     await folderEditor.getByRole('checkbox', { name: /Extension E2E/ }).check()
     await folderEditor.getByRole('button', { name: '保存文件夹' }).click()
-    await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+    await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
     await page.evaluate(() => {
       Object.defineProperty(window, '__openedShortcutUrls', { configurable: true, value: [] as string[] })
       Object.defineProperty(window, 'open', {
@@ -113,15 +114,16 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
       })
     })
     await page.keyboard.press('Control+f')
-    const folderSearch = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+    const folderSearch = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
     await folderSearch.fill('extension.example')
-    const folderResult = page.getByRole('option', { name: /扩展工作 · Extension E2E/ })
+    const folderResult = page.getByRole('option', { name: 'Extension E2E', exact: true })
     await expect(folderResult).toBeVisible()
+    await expect(folderResult).toContainText('扩展工作')
     await folderResult.click()
     await expect.poll(() => page.evaluate(() => (window as unknown as Window & { __openedShortcutUrls: string[] }).__openedShortcutUrls))
       .toEqual(['https://extension.example/'])
 
-    await page.locator('[data-item-id="habits"] .shortcut-open').click()
+    await page.locator('.desktop-icon[data-item-id="habits"]').click()
     const habitsPanel = page.getByRole('dialog', { name: '习惯打卡' })
     await habitsPanel.getByRole('textbox', { name: '添加一个习惯' }).fill('Extension walk')
     await habitsPanel.getByRole('button', { name: '添加习惯' }).click()
@@ -137,8 +139,8 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
     await page.reload()
     await expect(page.locator('[data-widget-id="habits-summary"]')).toContainText('今天完成 1 / 1 个习惯')
 
-    await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-    const extensionSettings = page.getByRole('dialog', { name: '设置' })
+    await openSystemSettings(page, 'components')
+    const extensionSettings = page.getByRole('dialog', { name: '系统设置', exact: true })
     await extensionSettings.getByRole('button', { name: '应用浏览发现组件方案' }).click()
     await extensionSettings.getByRole('button', { name: '关闭' }).click()
 
@@ -180,6 +182,7 @@ test('loads the packaged MV3 extension as the browser new-tab page', async () =>
       localStorage.setItem(key, JSON.stringify({ ...preferences, columns: 2, rows: 1, pageTransitionEffect: 'slide' }))
     })
     await page.reload()
+    await openLaunchpad(page)
     const activePage = page.locator('.shortcut-page[aria-hidden="false"]')
     await activePage.locator('.shortcut-open').nth(1).focus()
     await page.keyboard.press('ArrowRight')

@@ -1,8 +1,8 @@
+import { openLaunchpad } from './shell'
 import { test, expect } from '@playwright/test'
-test('desktop drag persists, viewport shrink preserves saved coordinates, classic mode survives', async ({page}) => {
+test('desktop drag persists, viewport shrink preserves saved coordinates, Launchpad preserves the desktop', async ({page}) => {
   await page.setViewportSize({width:1280,height:900})
   await page.goto('/')
-  await page.getByRole('button',{name:'桌面模式',exact:true}).click()
   const surface=page.locator('.desktop-surface')
   await expect(surface).toBeVisible()
   const icon=surface.locator('.desktop-icon').first()
@@ -11,28 +11,30 @@ test('desktop drag persists, viewport shrink preserves saved coordinates, classi
   const points=()=>surface.locator('.desktop-icon').evaluateAll(nodes=>Object.fromEntries(nodes.map(el=>[el.getAttribute('data-item-id'),getComputedStyle(el).transform])))
   const before=await points()
   const start=(await icon.boundingBox())!
+  const bounds=(await surface.boundingBox())!
+  const x=await surface.evaluate(el=>el.clientWidth-11*96)
   await page.mouse.move(start.x+40,start.y+40)
   await page.mouse.down({button:'right'})
   await page.waitForTimeout(210)
-  await page.mouse.move(start.x+240,start.y+424,{steps:12})
+  await page.mouse.move(bounds.x+x+40,bounds.y+424,{steps:12})
   await page.mouse.up({button:'right'})
   const read=()=>page.evaluate(id=> {
     return JSON.parse(localStorage.getItem('inftab.home-workspaces.v1') ?? '[]').find((w: {id:string})=>w.id==='default')?.desktop?.positions[id!] ?? null
   },id)
-  await expect.poll(read).toEqual({x:192,y:384})
+  await expect.poll(read).toEqual({x,y:384})
   const after=await points()
   for(const key of Object.keys(before))if(key!==id)expect(after[key]).toBe(before[key])
   const saved=await read()
   await page.reload()
-  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 192, 384)')
+  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, '+x+', 384)')
   await page.setViewportSize({width:280,height:700})
   await expect.poll(read).toEqual(saved)
   await page.setViewportSize({width:1280,height:720})
-  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 192, 384)')
-  await page.getByRole('button',{name:'经典模式',exact:true}).click()
-  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
-  await page.getByRole('button',{name:'桌面模式',exact:true}).click()
-  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 192, 384)')
+  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, '+x+', 384)')
+  await openLaunchpad(page)
+  await expect(page.locator('.desktop-layer')).toHaveAttribute('inert','')
+  await page.keyboard.press('Escape')
+  await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, '+x+', 384)')
 })
 
 test('workspace layouts are isolated and cancelled drags do not commit', async ({page})=>{
@@ -44,13 +46,12 @@ test('workspace layouts are isolated and cancelled drags do not commit', async (
       {id:'default',name:'主页',itemIds:['weather'],desktop:{version:1,snap:true,positions:{weather:{x:288,y:288}}}},
       {id:'second',name:'专项工作区',itemIds:['weather'],desktop:{version:1,snap:false,positions:{weather:{x:480,y:192}}}},
     ]))
-    localStorage.setItem('inftab.desktop-mode.v1','true')
   })
   await page.goto('/')
   const icon=page.locator('.desktop-icon[data-item-id="weather"]')
   await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 288, 288)')
-  await page.getByRole('button',{name:'切换工作区，当前：主页'}).click()
-  await page.getByRole('button',{name:'专项工作区',exact:true}).click()
+  await page.getByRole('button',{name:'打开 Mission Control，当前：主页'}).click()
+  await page.getByRole('button',{name:'切换到 专项工作区',exact:true}).click()
   await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 480, 192)')
   const box=(await icon.boundingBox())!
   await page.mouse.move(box.x+40,box.y+40)
@@ -60,8 +61,8 @@ test('workspace layouts are isolated and cancelled drags do not commit', async (
   await page.keyboard.press('Escape')
   await page.mouse.up({button:'right'})
   await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 480, 192)')
-  await page.getByRole('button',{name:'切换工作区，当前：专项工作区'}).click()
-  await page.getByRole('button',{name:'主页',exact:true}).click()
+  await page.getByRole('button',{name:'打开 Mission Control，当前：专项工作区'}).click()
+  await page.getByRole('button',{name:'切换到 主页',exact:true}).click()
   await expect(icon).toHaveCSS('transform','matrix(1, 0, 0, 1, 288, 288)')
   await page.screenshot({path:'test-results/desktop-alpha-full.png'})
 })
@@ -74,7 +75,6 @@ for (const count of [50,200,1000]) {
       const folders=Array.from({length:Math.max(0,count-500)},(_,i)=>({id:'synthetic-folder-'+i,title:'Folder '+i,shortcutIds:[],color:'#5197c8',mark:'F'}))
       localStorage.setItem('inftab.shortcuts.v1',JSON.stringify(links))
       localStorage.setItem('inftab.folders.v1',JSON.stringify(folders))
-      localStorage.setItem('inftab.desktop-mode.v1','true')
       localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:[...links,...folders].map(i=>i.id),desktop:{version:1,snap:false,positions:Object.fromEntries([...links,...folders].map((item,i)=>[item.id,{x:(i%6)*192,y:Math.floor(i/6)*192}]))}}]))
     },count)
     await page.goto('/')
@@ -109,7 +109,6 @@ for (const count of [50,200,1000]) {
 
 test('desktop built-in icons remain visible', async ({page})=>{
   await page.goto('/')
-  await page.getByRole('button',{name:'桌面模式',exact:true}).click()
   const builtin=page.locator('.desktop-symbol.builtin')
   await expect(builtin.first()).toBeVisible()
   expect(await builtin.count()).toBeGreaterThan(5)

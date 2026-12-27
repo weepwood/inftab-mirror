@@ -1,3 +1,4 @@
+import { openSystemSettings } from './shell'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const errorsByPage = new WeakMap<Page, string[]>()
@@ -10,8 +11,13 @@ test.afterEach(async ({ page }) => {
   expect(errorsByPage.get(page)).toEqual([])
 })
 
+function fileMenu(page: Page) {
+  return page.locator('.menu-bar [data-menu="文件"], .menu-bar [data-menu="更多"]')
+}
+
 async function openEditor(page: Page) {
-  await page.getByRole('button', { name: '新建快捷入口', exact: true }).click()
+  await fileMenu(page).click()
+  await page.getByRole('menuitem', { name: '新建快捷入口', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await expect(dialog.locator('.shortcut-editor-form')).toBeVisible()
   return dialog
@@ -58,7 +64,7 @@ for (const themeMode of ['light', 'dark']) {
       }
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
-      await expect(page.locator('.home-create-shortcut')).toBeFocused()
+      await expect(fileMenu(page)).toBeFocused()
     })
   }
 }
@@ -110,15 +116,15 @@ for (const themeMode of ['light', 'dark']) {
 
 test('native modal blocks the background and preserves keyboard, picker and nested-panel focus', async ({ page }) => {
   await page.goto('/')
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置', exact: true }).click()
-  const panel = page.getByRole('dialog', { name: '设置', exact: true })
+  await openSystemSettings(page, 'home')
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
   const trigger = panel.getByRole('button', { name: /添加快捷入口/ })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   const name = dialog.locator('#shortcut-name')
   await expect(name).toBeFocused()
   await expect.poll(() => dialog.evaluate((element) => element.matches(':modal'))).toBe(true)
-  await page.locator('.home-create-shortcut').evaluate((element) => (element as HTMLElement).focus())
+  await fileMenu(page).evaluate((element) => (element as HTMLElement).focus())
   await expect(name).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
@@ -166,12 +172,12 @@ test('validation points to a recoverable field and valid bare domains still save
   await url.fill('example.com/design')
   await save.click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator('.home-create-shortcut')).toBeFocused()
+  await expect(fileMenu(page)).toBeFocused()
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]')))
     .toContainEqual(expect.objectContaining({ title: '设计参考', url: 'https://example.com/design', mark: '设计' }))
   await page.reload()
-  await page.locator('.home-search-toggle').click()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('设计参考')
+  await page.keyboard.press('Control+f')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('设计参考')
   await expect(page.getByRole('option', { name: /设计参考/ })).toBeVisible()
 })
 
@@ -218,8 +224,8 @@ test('text resizing, keyboard-only use and forced-colors retain visible actions 
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
   await page.goto('/')
   await page.addStyleTag({ content: 'html { font-size: 200% !important; }' })
-  await page.locator('.home-create-shortcut').focus()
-  await page.keyboard.press('Enter')
+  await fileMenu(page).press('ArrowDown')
+  await page.getByRole('menuitem', { name: '新建快捷入口' }).press('Enter')
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await expect(dialog.locator('#shortcut-name')).toBeFocused()
   await expect(dialog.locator('.ui-select')).toHaveCSS('appearance', 'auto')
@@ -234,11 +240,11 @@ test('text resizing, keyboard-only use and forced-colors retain visible actions 
 test('pointer-only hover and press do not introduce an entrance or reduced-motion transform', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
-  await page.locator('.home-create-shortcut').focus()
-  await page.keyboard.press('Enter')
+  await fileMenu(page).press('ArrowDown')
+  await page.getByRole('menuitem', { name: '新建快捷入口' }).press('Enter')
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await expect(dialog.locator('#shortcut-name')).toBeFocused()
-  await expect(dialog).toHaveCSS('animation-name', 'none')
+  await expect(dialog).toHaveCSS('transform', 'none')
   const save = dialog.getByRole('button', { name: '保存', exact: true })
   await save.focus()
   await page.keyboard.down('Space')
@@ -277,7 +283,6 @@ for(const themeMode of ['light','dark']){
   await page.setViewportSize({width:320,height:360})
   await page.emulateMedia({reducedMotion:'reduce'})
   await page.addInitScript(themeMode=>{
-   localStorage.setItem('inftab.desktop-mode.v1','true')
    localStorage.setItem('inftab.preferences.v1',JSON.stringify({themeMode}))
   },themeMode)
   await page.goto('/')

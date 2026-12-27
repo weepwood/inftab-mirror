@@ -14,16 +14,12 @@
   --ui-danger: #b74750;
   --ui-danger-soft: #fff0f1;
   --ui-menu-shadow: 0 16px 44px rgba(12, 32, 20, .18), 0 2px 8px rgba(12, 32, 20, .06);
-  --panel-header-height: 94px;
   --ui-focus: #7aa8ff;
   --ui-radius-control: 10px;
   --ui-radius-menu: 14px;
   --ui-radius-card: 18px;
   --ui-radius-dialog: 22px;
-  --ui-radius-panel: 24px;
-  --ui-motion-fast: .15s;
   --ui-motion-normal: .18s;
-  --ui-motion-panel: .24s;
   --ui-ease-out: cubic-bezier(.2, .8, .2, 1);
   --ui-glass-search: rgba(255, 255, 255, .92);
   --ui-glass-widget: rgba(250, 253, 249, .9);
@@ -169,7 +165,6 @@
   --ui-radius-menu: calc(var(--custom-radius) + 4px);
   --ui-radius-card: calc(var(--custom-radius) + 8px);
   --ui-radius-dialog: calc(var(--custom-radius) + 12px);
-  --ui-radius-panel: calc(var(--custom-radius) + 14px);
   --ui-glass-search: var(--custom-surface);
   --ui-glass-widget: var(--custom-surface);
 }
@@ -188,11 +183,11 @@
   }
 }
 
-/* Desktop chrome is deliberately separate from the classic launcher palette.
+/* Desktop chrome is deliberately separate from the launcher palette.
    Native system fonts: no redistributed Apple font files, no network fonts. */
-.desktop-mode, .mac-dock-context {
+.mac-shell, .mac-dock-context {
   --mac-radius-control: 6px;
-  --mac-radius-menu: 8px;
+  --mac-radius-menu: 10px;
   --mac-radius-menu-item: 5px;
   --mac-radius-popover: 10px;
   --mac-radius-window: 12px;
@@ -213,18 +208,18 @@
   --mac-selection-soft: #dceaff;
   --mac-dock: rgba(244,245,248,.70);
   --mac-dock-edge: rgba(255,255,255,.66);
-  --mac-dock-shadow: 0 8px 30px rgba(0,0,0,.23), inset 0 1px 0 rgba(255,255,255,.65);
-  --mac-desktop-label: rgba(17,22,30,.65);
   --mac-desktop-label-ink: #fff;
   --mac-icon-radius: 14px;
   --mac-icon-edge: rgba(255,255,255,.32);
   --mac-icon-shadow: 0 3px 9px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.4);
   --mac-menu: rgba(250,250,252,.96);
-  --mac-shadow: 0 20px 62px rgba(0,0,0,.26), 0 3px 12px rgba(0,0,0,.12);
-  --mac-shadow-active: 0 32px 100px rgba(0,0,0,.38), 0 7px 22px rgba(0,0,0,.18);
+  --mac-menu-shadow: 0 18px 44px rgba(0,0,0,.22), 0 4px 12px rgba(0,0,0,.12);
+  --mac-menu-edge: rgba(255,255,255,.64);
+  --mac-shadow: 0 16px 44px rgba(0,0,0,.22), 0 3px 10px rgba(0,0,0,.11);
+  --mac-shadow-active: 0 26px 72px rgba(0,0,0,.32), 0 6px 18px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.24);
   font-family: var(--mac-font);
 }
-.desktop-mode.theme-dark, .mac-dock-context.theme-dark {
+.mac-shell.theme-dark, .mac-dock-context.theme-dark {
   --mac-range-track: #57575f;
   --mac-toggle-track: #55555c;
   --mac-field-line: #777780;
@@ -239,13 +234,14 @@
   --mac-selection-soft: #284467;
   --mac-dock: rgba(32,33,38,.76);
   --mac-dock-edge: rgba(255,255,255,.22);
-  --mac-dock-shadow: 0 10px 32px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.12);
   --mac-menu: rgba(37,37,41,.97);
-  --mac-shadow: 0 20px 62px rgba(0,0,0,.42), 0 3px 12px rgba(0,0,0,.25);
-  --mac-shadow-active: 0 32px 100px rgba(0,0,0,.54), 0 7px 22px rgba(0,0,0,.28);
+  --mac-menu-shadow: 0 18px 44px rgba(0,0,0,.38), 0 4px 12px rgba(0,0,0,.24);
+  --mac-menu-edge: rgba(255,255,255,.16);
+  --mac-shadow: 0 16px 44px rgba(0,0,0,.36), 0 3px 10px rgba(0,0,0,.22);
+  --mac-shadow-active: 0 26px 72px rgba(0,0,0,.46), 0 6px 18px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.12);
 }
 /* Existing custom theme remains available for app content; window chrome stays neutral. */
-:root:not([data-custom-theme]) .desktop-mode {
+:root:not([data-custom-theme]) .mac-shell {
   --ui-text: var(--mac-ink);
   --ui-muted: var(--mac-muted);
   --ui-border: var(--mac-line);
@@ -262,7 +258,6 @@
   --ui-radius-menu: var(--mac-radius-menu);
   --ui-radius-card: var(--mac-radius-popover);
   --ui-radius-dialog: var(--mac-radius-window);
-  --ui-radius-panel: var(--mac-radius-window);
   --ui-menu-shadow: var(--mac-shadow);
 }
-:root:not([data-custom-theme]) .desktop-mode.theme-dark { --ui-accent-text: #b7d8ff; }
+:root:not([data-custom-theme]) .mac-shell.theme-dark { --ui-accent-text: #b7d8ff; }

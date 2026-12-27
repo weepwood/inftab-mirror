@@ -15,8 +15,8 @@ describe('home command registry', () => {
   })
 })
 
-it('exposes desktop commands only in desktop mode', () => {
-  expect(filterCommands('finder')).toEqual([])
-  expect(filterCommands('finder', true).map(item=>item.id)).toEqual(['desktop:finder'])
-  expect(filterCommands('mission control', true).map(item=>item.id)).toEqual(['desktop:overview'])
+it('exposes shell commands without a mode switch', () => {
+  expect(filterCommands('launchpad').map(item=>item.id)).toEqual(['launchpad'])
+  expect(filterCommands('finder').map(item=>item.id)).toEqual(['desktop:finder'])
+  expect(filterCommands('mission control').map(item=>item.id)).toEqual(['desktop:overview'])
 })

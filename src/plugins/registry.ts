@@ -29,7 +29,7 @@ export interface PanelPluginContext {
   availableShortcutSlots: number
   openFolder: () => void
   exportBackup: () => void
-  importBackup: (backup: WorkspaceBackup, mode: 'merge' | 'replace') => void
+  previewBackup: (backup: WorkspaceBackup) => void
   addTodo: (title: string) => void
   toggleTodo: (id: string) => void
   updateTodo: (id: string, title: string) => void
@@ -63,7 +63,7 @@ export interface PanelContextById {
   history: { openInNewTab: boolean }
   calculator: NoContext
   calendar: NoContext
-  settings: Pick<PanelPluginContext, 'preferences' | 'backupExportError' | 'customSearchEngines' | 'updatePreferences' | 'resetPreferences' | 'openShortcut' | 'openFolder' | 'exportBackup' | 'importBackup' | 'addCustomSearchEngine' | 'removeCustomSearchEngine' | 'workspaceTools'>
+  settings: Pick<PanelPluginContext, 'preferences' | 'backupExportError' | 'customSearchEngines' | 'updatePreferences' | 'resetPreferences' | 'openShortcut' | 'openFolder' | 'exportBackup' | 'previewBackup' | 'addCustomSearchEngine' | 'removeCustomSearchEngine' | 'workspaceTools'>
   todos: Pick<PanelPluginContext, 'todos' | 'addTodo' | 'toggleTodo' | 'updateTodo' | 'removeTodo' | 'clearCompletedTodos'>
   habits: Pick<PanelPluginContext, 'habits' | 'addHabit' | 'updateHabit' | 'toggleHabitToday' | 'removeHabit'>
   'focus-timer': Pick<PanelPluginContext, 'focusTimer' | 'startFocusTimer' | 'pauseFocusTimer' | 'resetFocusTimer' | 'setFocusDuration'>
@@ -97,7 +97,7 @@ export interface PanelEventsById {
     addShortcut: () => void
     addFolder: () => void
     exportBackup: () => void
-    importBackup: (backup: WorkspaceBackup, mode: 'merge' | 'replace') => void
+    previewBackup: (backup: WorkspaceBackup) => void
     addSearchEngine: (name: string, template: string) => void
     removeSearchEngine: (id: string) => void
   }
@@ -198,11 +198,11 @@ export const panelPlugins = {
       openShortcut: context.openShortcut,
       openFolder: context.openFolder,
       exportBackup: context.exportBackup,
-      importBackup: context.importBackup,
+      previewBackup: context.previewBackup,
       addCustomSearchEngine: context.addCustomSearchEngine,
       removeCustomSearchEngine: context.removeCustomSearchEngine,
     }),
-    title: '设置',
+    title: '系统设置',
     description: '按自己的习惯调整新标签页',
     component: lazyPanel(() => import('../components/SettingsPanel.vue')),
     props: (context) => ({ preferences: context.preferences, exportError: context.backupExportError, customEngines: context.customSearchEngines, ...(context.workspaceTools ? { workspaceTools: context.workspaceTools } : {}) }),
@@ -212,7 +212,7 @@ export const panelPlugins = {
       addShortcut: context.openShortcut,
       addFolder: context.openFolder,
       exportBackup: context.exportBackup,
-      importBackup: context.importBackup,
+      previewBackup: context.previewBackup,
       addSearchEngine: context.addCustomSearchEngine,
       removeSearchEngine: context.removeCustomSearchEngine,
     }),

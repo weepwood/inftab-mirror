@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
     <div v-else class="weather-summary-current">
       <component :is="weatherIcon" :size="31" :stroke-width="1.7" aria-hidden="true" />
       <div class="weather-summary-copy">
-        <strong :title="summary.area">{{ summary.city }} {{ Math.round(summary.temperature) }}°</strong>
+        <strong :title="summary.area">{{ summary.city }} <b>{{ Math.round(summary.temperature) }}°</b></strong>
         <span>{{ weatherDescription(summary.weatherCode) }}</span>
         <a class="weather-summary-attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">天气数据由 Open-Meteo 提供</a>
         <small v-if="permissionRequired" role="status">天气联网访问未授权，当前显示的是已有结果。</small>

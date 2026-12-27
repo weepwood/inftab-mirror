@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test'
 test('layout editor cancels drafts, saves independent layout and manages shared widgets', async ({ page }) => {
   await page.goto('/')
   const open = async () => {
-    await page.getByRole('button', { name: '打开命令面板' }).click()
-    const commands = page.getByRole('dialog', { name: '命令面板' })
+    await page.getByRole('button', { name: '打开 Spotlight' }).click()
+    const commands = page.getByRole('dialog', { name: 'Spotlight' })
     await commands.getByRole('combobox').fill('layout')
     await commands.getByRole('combobox').press('Enter')
     return page.getByRole('dialog', { name: '首页布局编辑' })

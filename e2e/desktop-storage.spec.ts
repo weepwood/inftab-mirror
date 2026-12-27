@@ -1,7 +1,6 @@
 import {expect,test} from '@playwright/test'
 test('desktop mutations refuse a cooperating tab lock and persist before reporting success',async({page,context})=>{
  await page.addInitScript(()=>{
-  localStorage.setItem('inftab.desktop-mode.v1','true')
   localStorage.setItem('inftab.shortcuts.v1',JSON.stringify([{id:'lock-link',title:'Lock link',url:'https://example.com',mark:'L',color:'#5689aa'}]))
   localStorage.setItem('inftab.folders.v1',JSON.stringify([{id:'lock-folder',title:'Lock folder',shortcutIds:[],mark:'F',color:'#4176e8'}]))
   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:['lock-link','lock-folder']}]))
@@ -35,7 +34,6 @@ for(const direction of ['完成写入','回退事务','conflict'] as const){
   await page.addInitScript(()=>{
    if(sessionStorage.getItem('intent-seeded'))return
    sessionStorage.setItem('intent-seeded','1')
-   localStorage.setItem('inftab.desktop-mode.v1','true')
    localStorage.setItem('inftab.shortcuts.v1',JSON.stringify([{id:'intent-link',title:'Intent link',url:'https://example.com/',mark:'I',color:'#5689aa'}]))
    localStorage.setItem('inftab.folders.v1',JSON.stringify([{id:'intent-folder',title:'Intent folder',shortcutIds:[],mark:'F',color:'#4176e8'}]))
    localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:['intent-link','intent-folder']}]))
@@ -87,7 +85,6 @@ for(const direction of ['完成写入','回退事务','conflict'] as const){
 
 test('desktop intent write failure prevents all launcher mutations',async({page})=>{
  await page.addInitScript(()=>{
-  localStorage.setItem('inftab.desktop-mode.v1','true')
   localStorage.setItem('inftab.shortcuts.v1',JSON.stringify([{id:'abort-link',title:'Abort link',url:'https://example.com/',mark:'A',color:'#5689aa'}]))
   localStorage.setItem('inftab.folders.v1',JSON.stringify([{id:'abort-folder',title:'Abort folder',shortcutIds:[],mark:'F',color:'#4176e8'}]))
   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:['abort-link','abort-folder']}]))

@@ -151,7 +151,7 @@ export function useLocalWorkspace() {
     if (JSON.stringify(cleanLauncherOrder) !== JSON.stringify(launcherOrder.value)) launcherOrder.value = cleanLauncherOrder
 
     const validDockIds = new Set([
-      ...launcherItems.filter((item) => item.action && item.id !== 'settings').map((item) => item.id),
+      ...launcherItems.map((item) => item.id),
       ...shortcuts.value.map((shortcut) => shortcut.id),
       ...folders.value.map((folder) => folder.id),
     ])

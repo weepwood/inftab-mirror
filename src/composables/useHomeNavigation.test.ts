@@ -7,7 +7,7 @@ it('does not flip pages or consume scroll while an overlay is open', () => {
   const scope = effectScope()
   const currentPage = ref(0)
   const overlayOpen = ref(false)
-  const navigation = scope.run(() => useHomeNavigation({ currentPage, overlayOpen, pageDirection: ref(1), pageCount: ref(3), minimalMode: ref(false), shortHomeScrollEnabled: ref(false) }))!
+  const navigation = scope.run(() => useHomeNavigation({ currentPage, overlayOpen, pageDirection: ref(1), pageCount: ref(3) }))!
   try {
     navigation.startHomeSwipe({ pointerType: 'touch', pointerId: 1, clientX: 150, clientY: 0 } as PointerEvent)
     overlayOpen.value = true
@@ -25,7 +25,7 @@ it('does not flip pages or consume scroll while an overlay is open', () => {
 it('accepts consecutive and reversed wheel inputs without a cooldown, wrapping in both directions', () => {
   const scope = effectScope()
   const currentPage = ref(2)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, overlayOpen: ref(false), pageDirection: ref(1), pageCount: ref(3), minimalMode: ref(false), shortHomeScrollEnabled: ref(false) }))!
+  const nav = scope.run(() => useHomeNavigation({ currentPage, overlayOpen: ref(false), pageDirection: ref(1), pageCount: ref(3) }))!
   try {
     for (const deltaY of [100, 100, -100]) nav.handleHomeWheel(new WheelEvent('wheel', { deltaY, cancelable: true }))
     expect(currentPage.value).toBe(0)
@@ -36,7 +36,7 @@ it('preserves fine-grained wheel remainder and allows reversal before settling',
   vi.useFakeTimers()
   const scope = effectScope()
   const currentPage = ref(0)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, overlayOpen: ref(false), pageDirection: ref(1), pageCount: ref(5), minimalMode: ref(false), shortHomeScrollEnabled: ref(false) }))!
+  const nav = scope.run(() => useHomeNavigation({ currentPage, overlayOpen: ref(false), pageDirection: ref(1), pageCount: ref(5) }))!
   const wheel = (deltaX: number) => nav.handleHomeWheel(new WheelEvent('wheel', { deltaX, cancelable: true }))
   try {
     wheel(70)
@@ -54,7 +54,7 @@ it('uses the shortest cyclic path for explicit page selections', () => {
   const scope = effectScope()
   const currentPage = ref(0)
   const pageDirection = ref(1)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection, overlayOpen: ref(false), pageCount: ref(5), minimalMode: ref(false), shortHomeScrollEnabled: ref(false) }))!
+  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection, overlayOpen: ref(false), pageCount: ref(5) }))!
   try {
     nav.goToPage(4)
     expect([currentPage.value, pageDirection.value]).toEqual([4, -1])
@@ -66,8 +66,8 @@ it('uses the shortest cyclic path for explicit page selections', () => {
 it('commits outside-grid touch only at release and cancels on mode changes', () => {
   const scope = effectScope()
   const currentPage = ref(0)
-  const minimalMode = ref(false)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), overlayOpen: ref(false), pageCount: ref(3), minimalMode, shortHomeScrollEnabled: ref(false) }))!
+  const blocked = ref(false)
+  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), overlayOpen: blocked, pageCount: ref(3) }))!
   const touch = (x: number, y = 50) => ({ pointerType: 'touch', pointerId: 1, clientX: x, clientY: y } as PointerEvent)
   try {
     nav.startHomeSwipe(touch(200))
@@ -75,8 +75,8 @@ it('commits outside-grid touch only at release and cancels on mode changes', () 
     nav.finishHomeSwipe(touch(90))
     expect(currentPage.value).toBe(1)
     nav.startHomeSwipe(touch(200))
-    minimalMode.value = true
-    minimalMode.value = false
+    blocked.value = true
+    blocked.value = false
     nav.finishHomeSwipe(touch(300))
     expect(currentPage.value).toBe(1)
     nav.startHomeSwipe(touch(200))
@@ -87,7 +87,7 @@ it('commits outside-grid touch only at release and cancels on mode changes', () 
 
 it('does not restart a running native transition on high frequency wheel input', () => {
   const scope = effectScope(), currentPage = ref(0), launcherAnimating = ref(false)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), pageCount: ref(3), minimalMode: ref(false), overlayOpen: ref(false), shortHomeScrollEnabled: ref(false), launcherAnimating }))!
+  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), pageCount: ref(3), overlayOpen: ref(false), launcherAnimating }))!
   const wheel = () => nav.handleHomeWheel(new WheelEvent('wheel', { deltaY: 100, cancelable: true }))
   try {
     wheel()
@@ -106,7 +106,7 @@ it('keeps sub-threshold wheel motion completely static even after input stops', 
   const scope = effectScope(), currentPage = ref(0)
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
-  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), pageCount: ref(5), minimalMode: ref(false), shortHomeScrollEnabled: ref(false), overlayOpen: ref(false) }))!
+  const nav = scope.run(() => useHomeNavigation({ currentPage, pageDirection: ref(1), pageCount: ref(5), overlayOpen: ref(false) }))!
   const wheel = (deltaY: number) => nav.handleHomeWheel(new WheelEvent('wheel', { deltaY, cancelable: true }))
   try {
     for (const delta of [20, 30, 40]) {

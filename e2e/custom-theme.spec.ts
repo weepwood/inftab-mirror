@@ -1,8 +1,9 @@
+import { openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 test('custom theme draft applies, persists and restores built-in palette', async ({ page }) => {
   await page.goto('/')
   const open = async () => {
-    await page.locator('.home-actions').getByRole('button', {name:'打开设置',exact:true}).click()
+    await openSystemSettings(page)
     await page.getByRole('button',{name:'打开主题编辑器'}).click()
     return page.locator('.custom-theme-editor')
   }
@@ -40,7 +41,7 @@ test('stale theme and preset drafts reject external edits until reloaded', async
   try {
     await page.goto('/')
     const open = async (target: typeof page) => {
-      await target.locator('.home-actions').getByRole('button',{name:'打开设置',exact:true}).click()
+      await openSystemSettings(target)
       await target.getByRole('button',{name:'打开主题编辑器'}).click()
       return target.locator('.custom-theme-editor')
     }

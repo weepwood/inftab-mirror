@@ -3,7 +3,13 @@
 .inftab-pwa-control button:disabled{opacity:.65;cursor:default}
 .inftab-pwa-control button:focus-visible{outline:2px solid white;outline-offset:2px}
 .inftab-pwa-control .pwa-status:not(:empty){padding:5px 8px;background:rgba(20,33,28,.85);border-radius:8px}
-@media(max-height:440px){.inftab-pwa-control{position:absolute;bottom:auto;top:4px;left:4px}}
+body:has(.mac-shell.compact) .inftab-pwa-control{
+  left:max(12px,env(safe-area-inset-left));
+  bottom:calc(86px + env(safe-area-inset-bottom));
+  max-width:min(360px,calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height:calc(100dvh - 138px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow:auto;
+}
 
 .inftab-pwa-control [hidden]{display:none!important}
 .inftab-pwa-control .pwa-details{flex-basis:100%;max-width:100%;box-sizing:border-box;padding:8px 10px;background:rgba(20,33,28,.94);border:1px solid rgba(255,255,255,.3);border-radius:10px}
@@ -17,5 +23,5 @@
 .inftab-pwa-control .pwa-details{box-shadow:0 8px 24px #0003;backdrop-filter:blur(16px)}
 .inftab-pwa-control .pwa-status{max-width:100%;overflow-wrap:anywhere}
 
-/* Modal controls take priority over the optional offline entry on desktop. */
-body:has(.desktop-mode .panel-backdrop) .inftab-pwa-control{visibility:hidden}
+/* Keep the optional website control off active windows and overlays. */
+body:has(.mac-shell :is(.window-frame.active,.modal-backdrop,dialog[open],.mission-control,.launchpad,.recovery-panel),.mac-shell.home-minimal) .inftab-pwa-control{visibility:hidden}

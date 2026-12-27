@@ -79,10 +79,11 @@ function iconParticles(icon: HTMLElement, direction: number, iconIndex: number, 
   return result
 }
 
-export function useShortcutParticles(gridViewport: Ref<HTMLElement | undefined>) {
+export function useShortcutParticles(gridViewport: Ref<HTMLElement | undefined>, reducedMotion?: () => boolean) {
   let particleFrame = 0
   function playParticleTransition(pageIndex: number, direction: number, duration: number) {
-    const page = gridViewport.value?.querySelector<HTMLElement>(`.shortcut-page[data-page-index="${pageIndex}"]:not([data-clone="true"])`)
+    if (reducedMotion?.()) return
+    const page = gridViewport.value?.querySelector<HTMLElement>(`.shortcut-page[data-page-index="${pageIndex}"][aria-hidden="false"]`)
     const icons = [...(page?.querySelectorAll<HTMLElement>('.shortcut-icon') ?? [])]
     if (!icons.length) return
     const sample = document.createElement('canvas')
@@ -103,14 +104,13 @@ export function useShortcutParticles(gridViewport: Ref<HTMLElement | undefined>)
     if (!context) { canvas.remove(); return }
     context.scale(size.width / viewportWidth, size.height / viewportHeight)
     const startedAt = performance.now()
-    const animationDuration = Math.max(260, duration)
     const animate = (now: number) => {
       context.clearRect(0, 0, viewportWidth, viewportHeight)
       let hasParticles = false
       for (const particle of particles) {
         const elapsed = now - startedAt - particle.delay
         if (elapsed < 0) { hasParticles = true; continue }
-        const progress = Math.min(1, elapsed / animationDuration)
+        const progress = Math.min(1, elapsed / duration)
         if (progress >= 1) continue
         hasParticles = true
         const eased = 1 - (1 - progress) ** 2

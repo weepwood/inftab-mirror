@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick, ref } from 'vue'
+import { compactShell, dockPreview } from '../shell/shellState'
+import { afterEach, expect, it, vi } from 'vitest'
+import { launcherItems } from '../data/defaults'
+import DesktopShell from './DesktopShell.vue'
+
+const link = (id: string) => {
+  const shortcut = {id, title:id, mark:id, url:`https://${id}.example/`, color:'#123456'}
+  return {...shortcut, shortcut}
+}
+const folder = {id:'folder', title:'资料', mark:'F', color:'#123456', shortcutIds:[]}
+const items = [link('a'), link('b'), {...folder,folder}, launcherItems[0]!]
+const workspaces = [{id:'default',name:'主页',itemIds:items.map(i=>i.id)}, {id:'work',name:'工作',itemIds:[]}]
+let wrapper: VueWrapper
+function setup(preview = ref()) {
+  wrapper = mount(DesktopShell,{attachTo:document.body,props:{items,workspaces,workspaceId:'default'},global:{provide:{[dockPreview]:preview}}})
+  return wrapper
+}
+function mouseDrag(element: Element) {
+  return (type:string,x=870,y=2) => element.dispatchEvent(Object.assign(
+    new Event(type,{bubbles:true,cancelable:true}), {pointerId:1,pointerType:'mouse',button:0,buttons:1,clientX:x,clientY:y},
+  ))
+}
+afterEach(() => {
+  wrapper?.unmount()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('keeps context focus on the invoking icon and excludes built-ins from batch actions', async () => {
+  const shell = setup()
+  const first = shell.get<HTMLButtonElement>('[data-item-id="a"]')
+  const second = shell.get('[data-item-id="b"]')
+  first.element.focus()
+  await first.trigger('keydown',{key:' '})
+  await second.trigger('keydown',{key:' '})
+  await first.trigger('keydown',{key:'F10',shiftKey:true})
+  await nextTick()
+  expect(document.activeElement).toBe(shell.get('.desktop-menu button').element)
+  await shell.get('.desktop-menu').trigger('keydown',{key:'Escape'})
+  expect(document.activeElement).toBe(first.element)
+  await first.trigger('keydown',{key:'ContextMenu'})
+  await shell.get('[aria-label="加入文件夹"] button').trigger('click')
+  expect(shell.emitted('membershipBatch')).toEqual([[['a','b'],'folder']])
+  await first.trigger('keydown',{key:'a',ctrlKey:true})
+  await first.trigger('keydown',{key:'ContextMenu'})
+  await shell.findAll('[aria-label="移动到工作区"] button')[1]!.trigger('click')
+  expect(shell.emitted('moveWorkspace')).toEqual([[['a','b','folder'],'work']])
+  await first.trigger('keydown',{key:'ContextMenu'})
+  await shell.findAll('.desktop-menu button').find(button => button.text().includes('删除所选'))!.trigger('click')
+  expect(shell.emitted('deleteBatch')).toEqual([[['a','b','folder']]])
+  await first.trigger('keydown',{key:' '})
+  await first.trigger('keydown',{key:'ContextMenu'})
+  expect(shell.find('[aria-label="加入文件夹"]').exists()).toBe(true)
+  expect(shell.findAll('.desktop-icon.selected')).toHaveLength(1)
+  expect(shell.emitted('open')).toBeUndefined()
+})
+
+it('turns a marquee into one batch and cancels a pointer move without committing layout', async () => {
+  const shell = setup()
+  const canvas = shell.get<HTMLElement>('.desktop-canvas')
+  Object.assign(canvas.element,{setPointerCapture:vi.fn(),hasPointerCapture:()=>false})
+  const pointer = (type:string, x:number, y:number) => Object.assign(new Event(type,{bubbles:true,cancelable:true}), {
+    pointerId:1,pointerType:'mouse',button:0,buttons:1,clientX:x,clientY:y,
+  })
+  canvas.element.dispatchEvent(pointer('pointerdown',865,1))
+  canvas.element.dispatchEvent(pointer('pointermove',900,160))
+  canvas.element.dispatchEvent(pointer('pointerup',900,160))
+  await nextTick()
+  expect(shell.findAll('.desktop-icon.selected').map(node=>node.attributes('data-item-id'))).toEqual(['a','b'])
+  const first = shell.get('[data-item-id="a"]')
+  await first.trigger('keydown',{key:'ContextMenu'})
+  await shell.findAll('.desktop-menu button').find(button => button.text().includes('删除所选'))!.trigger('click')
+  expect(shell.emitted('deleteBatch')).toEqual([[['a','b']]])
+  await shell.setProps({layout:{version:1,snap:false,positions:{}}})
+  await first.trigger('click',{ctrlKey:true})
+  first.element.dispatchEvent(pointer('pointerdown',865,1))
+  first.element.dispatchEvent(pointer('pointermove',600,20))
+  first.element.dispatchEvent(pointer('pointercancel',600,20))
+  expect(shell.emitted('layout')).toBeUndefined()
+  expect(first.attributes('style')).toContain('translate(864px,0px)')
+})
+
+it('returns a rejected move, interrupts it on re-grab and never commits a cancelled drag', async () => {
+  const shell = setup()
+  await shell.setProps({layout:{version:1,snap:false,positions:{}}})
+  const first = shell.get<HTMLElement>('[data-item-id="a"]')
+  const animate = vi.fn(), cancel = vi.fn()
+  let motion = true
+  vi.stubGlobal('matchMedia', (query:string) => ({matches:query.includes('no-preference') && motion}))
+  Object.assign(first.element, {animate, getAnimations:() => animate.mock.calls.length ? [{cancel}] : []})
+  const pointer = mouseDrag(first.element)
+  pointer('pointerdown')
+  pointer('pointermove',870,98)
+  await nextTick()
+  expect(first.element.style.transform).toBe('translate(864px,96px)')
+  expect(first.attributes('data-drop')).toBe('blocked')
+  expect(animate).not.toHaveBeenCalled()
+  pointer('pointerup',870,98)
+  expect(animate).toHaveBeenCalledWith([expect.objectContaining({transform:'translate(864px,96px)'})], expect.objectContaining({duration:190}))
+  expect(first.attributes('data-drop')).toBeUndefined()
+  pointer('pointerdown')
+  pointer('pointermove',700,12)
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(first.element.style.transform).toBe('translate(694px,10px)')
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+  pointer('pointerup',700,12)
+  expect(animate).toHaveBeenCalledTimes(2)
+  expect(first.element.style.transform).toBe('')
+  expect(first.element.style.zIndex).toBe('')
+  motion = false
+  pointer('pointerdown')
+  pointer('pointermove',600,22)
+  pointer('lostpointercapture')
+  expect(animate).toHaveBeenCalledTimes(2)
+  expect(shell.emitted('layout')).toBeUndefined()
+  pointer('pointerdown')
+  pointer('pointerup')
+  first.element.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}))
+  expect(shell.emitted('open')).toHaveLength(1)
+})
+
+it('returns the whole selection on collision and preserves its offsets on a subsequent move', async () => {
+  const shell = setup()
+  await shell.setProps({layout:{version:1,snap:false,positions:{}}})
+  const first = shell.get<HTMLElement>('[data-item-id="a"]')
+  const second = shell.get<HTMLElement>('[data-item-id="b"]')
+  vi.stubGlobal('CSS', {escape:(id:string)=>id})
+  vi.stubGlobal('matchMedia', () => ({matches:true}))
+  const animate = vi.fn()
+  for (const icon of [first,second]) {
+    Object.assign(icon.element,{animate})
+    await icon.trigger('keydown',{key:' '})
+  }
+  const pointer = mouseDrag(first.element)
+  pointer('pointerdown')
+  pointer('pointermove',870,98)
+  expect(second.element.style.transform).toBe('translate(864px,192px)')
+  pointer('pointerup',870,98)
+  expect(animate).toHaveBeenCalledTimes(2)
+  expect(shell.emitted('layout')).toBeUndefined()
+  pointer('pointerdown')
+  pointer('pointermove',710,22)
+  pointer('pointerup',710,22)
+  expect(shell.emitted('layout')).toHaveLength(1)
+  expect(shell.emitted('layout')![0]![0]).toMatchObject({positions:{a:{x:704,y:20},b:{x:704,y:116},folder:{x:864,y:192}}})
+})
+
+it('uses the release half of the Dock target without saving free desktop coordinates', async () => {
+  const preview = ref()
+  const shell = setup(preview)
+  const dockDrop = vi.fn(() => ({status:'reordered' as const,dockItemIds:['b','a']}))
+  await shell.setProps({layout:{version:1,snap:false,positions:{}}, dockDrop})
+  const dock = document.createElement('div')
+  dock.className = 'home-dock'
+  const pin = document.createElement('button')
+  pin.dataset.dockItemId = 'b'
+  pin.getBoundingClientRect = () => new DOMRect(100, 400, 40, 40)
+  dock.append(pin)
+  document.body.append(dock)
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>pin})
+  try {
+    const first = shell.get('[data-item-id="a"]')
+    const pointer = mouseDrag(first.element)
+    pointer('pointerdown',870,2)
+    pointer('pointermove',110,410)
+    expect(preview.value).toEqual({id:'b',after:false})
+    pointer('pointercancel')
+    expect(preview.value).toBeUndefined()
+    pointer('pointerdown')
+    pointer('pointermove',110,410)
+    expect(dockDrop).not.toHaveBeenCalled()
+    pointer('pointerup',135,412)
+    await nextTick()
+    expect(dockDrop).toHaveBeenCalledExactlyOnceWith('a','b',true)
+    expect(preview.value).toBeUndefined()
+    expect(shell.get('[role="status"]').text()).toContain('已调整a')
+    expect(shell.emitted('layout')).toBeUndefined()
+    expect(first.attributes('style')).toContain('translate(864px,0px)')
+  } finally {
+    Reflect.deleteProperty(document,'elementFromPoint')
+  }
+})
+
+it('separates scrolling, long press and explicit compact reorder from desktop geometry', async () => {
+  const compact = ref(true)
+  const layout = {version: 1 as const, snap: false, positions: {a:{x:800,y:9800}}}
+  wrapper = mount(DesktopShell, {attachTo:document.body, props:{items,workspaces,workspaceId:'default',layout},
+    global:{provide:{[compactShell]: compact}}})
+  const first = wrapper.get('[data-item-id="a"]')
+  const touch = (type: string, x=0, y=0) => first.element.dispatchEvent(Object.assign(
+    new Event(type,{bubbles:true,cancelable:true}), {pointerId:2,pointerType:'touch',button:0,buttons:1,clientX:x,clientY:y},
+  ))
+  expect(first.attributes('style')).toContain('translate(0px,0px)')
+  expect(first.attributes('draggable')).toBe('false')
+  vi.useFakeTimers()
+  try {
+    touch('pointerdown')
+    touch('pointermove', 0, 48)
+    await vi.advanceTimersByTimeAsync(480)
+    touch('pointercancel')
+    expect(wrapper.find('.desktop-menu').exists()).toBe(false)
+    touch('pointerdown')
+    await vi.advanceTimersByTimeAsync(480)
+    touch('pointerup')
+    const menu = wrapper.get('.desktop-menu')
+    expect(menu.text()).not.toContain('网格吸附')
+    await menu.findAll('button').find(b => b.text() === '触屏排布')!.trigger('click')
+    expect(wrapper.find('.finish-arrange').exists()).toBe(true)
+    touch('pointerdown')
+    touch('pointermove',96)
+    touch('pointercancel')
+    expect(wrapper.emitted('order')).toBeUndefined()
+    touch('pointerdown')
+    touch('pointermove',96)
+    expect(first.attributes('data-drop')).toBe('ready')
+    touch('pointerup',96)
+    await nextTick()
+    expect(wrapper.emitted('order')).toEqual([[['b','a','folder',items[3]!.id]]])
+    expect(wrapper.emitted('open')).toBeUndefined()
+    touch('pointerdown')
+    touch('pointermove',192)
+    compact.value = false
+    await nextTick()
+    touch('pointerup',192)
+    expect(wrapper.emitted('order')).toHaveLength(1)
+    expect(wrapper.find('.finish-arrange').exists()).toBe(false)
+    expect(first.attributes('style')).toContain('translate(800px,9800px)')
+    expect(wrapper.emitted('layout')).toBeUndefined()
+  } finally { vi.useRealTimers() }
+})

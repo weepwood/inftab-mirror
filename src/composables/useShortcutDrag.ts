@@ -1,6 +1,7 @@
 import { computed, ref, onScopeDispose, type Ref } from 'vue'
+import { useDockPreview } from '../shell/shellState'
 import type { LauncherItem } from '../types'
-import { applyDockDrop, describeDockDrop, type DockDropHandler } from '../data/dockDrop'
+import { applyDockDrop, describeDockDrop, dockPointerTarget, type DockDropHandler } from '../data/dockDrop'
 
 type DragEmit = {
   (event: 'dock', sourceId: string, targetId?: string): void
@@ -12,6 +13,7 @@ type DragEmit = {
 type DragProps = { readonly items: LauncherItem[]; readonly dockItemIds?: string[]; readonly dockDrop?: DockDropHandler }
 
 export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: Ref<HTMLElement | undefined>, pages: Readonly<Ref<LauncherItem[][]>>, moveAnnouncement: Ref<string>) {
+  const dropPreview = useDockPreview()
   const draggingId = ref('')
   const dragPosition = ref({ x: 0, y: 0 })
   const draggedItem = computed(() => props.items.find((item) => item.id === draggingId.value))
@@ -23,9 +25,9 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     clientX: number
     clientY: number
     sourceId: string
-    targetId: string
     dragging: boolean
     scrolling: boolean
+    swiping: boolean
     scrollContainer?: HTMLElement
     scrollStartTop: number
     hold?: number
@@ -44,9 +46,9 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
   }
   
   function onPointerDown(event: PointerEvent, item: LauncherItem) {
-    if (event.button !== 0 || (event.target instanceof Element && event.target.closest('.shortcut-context-menu'))) return
+    if (pointer || event.isPrimary === false || event.button !== 0 || (event.target instanceof Element && event.target.closest('.shortcut-context-menu'))) return
     const scrollContainer = event.currentTarget instanceof HTMLElement
-      ? event.currentTarget.closest<HTMLElement>('.home.home-scrollable') ?? undefined
+      ? event.currentTarget.closest<HTMLElement>('.launchpad-pages') ?? undefined
       : undefined
     pointer = {
       id: event.pointerId,
@@ -56,18 +58,20 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
       clientX: event.clientX,
       clientY: event.clientY,
       sourceId: item.id,
-      targetId: item.id,
       dragging: false,
       scrolling: false,
+      swiping: false,
       scrollContainer,
       scrollStartTop: scrollContainer?.scrollTop ?? 0,
     }
     if (event.pointerType === 'touch') {
       pointer.hold = window.setTimeout(startDrag, 360)
     }
-    window.addEventListener('pointermove', onPointerMove, { passive: false })
+    // Classify the touch before the grid's bubbling preview handler runs.
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: false })
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', cancelPointer)
+    window.addEventListener('blur', cleanPointer)
   }
   
   function onPointerMove(event: PointerEvent) {
@@ -77,23 +81,17 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     const deltaX = event.clientX - pointer.x
     const deltaY = event.clientY - pointer.y
     if (pointer.type === 'touch' && !pointer.dragging && !pointer.scrolling) {
-      if (Math.abs(deltaX) > 18 && Math.abs(deltaX) > Math.abs(deltaY) * 1.2) {
-        if (pointer.hold) window.clearTimeout(pointer.hold)
-        pointer.hold = undefined
+      const x = Math.abs(deltaX), y = Math.abs(deltaY)
+      if (pointer.swiping || Math.max(x, y) <= 10) return
+      window.clearTimeout(pointer.hold)
+      pointer.hold = undefined
+      // A gradual swipe must not turn into a drag before the release threshold.
+      if (x > y * 1.2) {
+        pointer.swiping = true
         return
       }
-      if (pointer.scrollContainer && Math.abs(deltaY) > 10 && Math.abs(deltaY) > Math.abs(deltaX) * 1.2) {
-        if (pointer.hold) window.clearTimeout(pointer.hold)
-        pointer.hold = undefined
-        pointer.scrolling = true
-      }
-      if (Math.abs(deltaX) + Math.abs(deltaY) > 10) {
-        if (!pointer.scrolling && !pointer.scrollContainer) {
-          if (pointer.hold) window.clearTimeout(pointer.hold)
-          pointer.hold = undefined
-          startDrag()
-        }
-      }
+      if (pointer.scrollContainer) pointer.scrolling = y > x * 1.2
+      else startDrag()
     } else if (!pointer.dragging && !pointer.scrolling && Math.hypot(deltaX, deltaY) > 7) {
       startDrag()
     }
@@ -106,18 +104,16 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     event.preventDefault()
     dragPosition.value = { x: event.clientX, y: event.clientY }
     const hit = document.elementFromPoint(event.clientX, event.clientY)
-    const inDock = hit?.closest('.home-dock')
-    const target = inDock ? undefined : hit?.closest<HTMLElement>('[data-item-id]')
-    if (target?.dataset.itemId) pointer.targetId = target.dataset.itemId
-    if (!inDock) scheduleEdgePageTurn(event.clientX)
+    dropPreview.value = dockPointerTarget(hit, event.clientX)
+    scheduleEdgePageTurn(dropPreview.value ? undefined : event.clientX)
   }
   
-  function scheduleEdgePageTurn(clientX: number) {
-    const bounds = gridViewport.value?.getBoundingClientRect()
-    if (!bounds) return
-    const direction = clientX < bounds.left + 26 && pages.value.length > 1
-      ? -1
-      : clientX > bounds.right - 26 && pages.value.length > 1 ? 1 : 0
+  function scheduleEdgePageTurn(clientX?: number) {
+    let direction = 0
+    if (clientX !== undefined && gridViewport.value && pages.value.length > 1) {
+      const bounds = gridViewport.value.getBoundingClientRect()
+      direction = clientX < bounds.left + 26 ? -1 : clientX > bounds.right - 26 ? 1 : 0
+    }
     if (direction !== edgeDirection) {
       if (edgeTimer) window.clearTimeout(edgeTimer)
       edgeTimer = undefined
@@ -137,10 +133,14 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
   }
   
   function cleanPointer() {
-    window.removeEventListener('pointermove', onPointerMove)
+    if (pointer?.dragging) dropPreview.value = undefined
+    draggingId.value = ''
+    window.removeEventListener('pointermove', onPointerMove, true)
     window.removeEventListener('pointerup', onPointerUp)
     window.removeEventListener('pointercancel', cancelPointer)
+    window.removeEventListener('blur', cleanPointer)
     if (pointer?.hold) window.clearTimeout(pointer.hold)
+    pointer = undefined
     if (edgeTimer) window.clearTimeout(edgeTimer)
     edgeTimer = undefined
     edgeDirection = 0
@@ -151,29 +151,26 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     if (!pointer || event.pointerId !== pointer.id) return
     const deltaX = event.clientX - pointer.x
     const deltaY = event.clientY - pointer.y
-    if (pointer.scrolling) {
-      suppressNextClick()
-    } else if (pointer.dragging && document.elementFromPoint(event.clientX, event.clientY)?.closest('.home-dock')) {
+    const dropTarget = pointer.dragging ? document.elementFromPoint(event.clientX, event.clientY) : null
+    const dock = dockPointerTarget(dropTarget, event.clientX)
+    if (dock) {
       const sourceId = pointer.sourceId
-      const title = props.items.find((item) => item.id === sourceId)?.title ?? '入口'
-      const dropTarget = document.elementFromPoint(event.clientX, event.clientY)
-      const dockTargetId = dropTarget?.closest<HTMLElement>('[data-dock-item-id]')?.dataset.dockItemId
+      const title = draggedItem.value?.title ?? '入口'
+      const { id: dockTargetId, after } = dock
       const result = props.dockDrop
-        ? props.dockDrop(sourceId, dockTargetId)
-        : applyDockDrop(props.dockItemIds ?? [], sourceId, dockTargetId)
+        ? props.dockDrop(sourceId, dockTargetId, after)
+        : applyDockDrop(props.dockItemIds ?? [], sourceId, dockTargetId, after)
       if (!props.dockDrop && result.status !== 'capacity' && result.status !== 'unchanged') emit('dock', sourceId, dockTargetId)
       moveAnnouncement.value = describeDockDrop(title, result)
-      suppressNextClick()
-    } else if (pointer.dragging && pointer.sourceId !== pointer.targetId) {
-      emit('reorder', pointer.sourceId, pointer.targetId)
-      suppressNextClick()
-    } else if (pointer.type === 'touch' && !pointer.dragging && Math.abs(deltaX) > 52 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
+    } else if (pointer.dragging) {
+      const targetId = dropTarget?.closest<HTMLElement>('[data-item-id]')?.dataset.itemId
+      if (targetId && targetId !== pointer.sourceId) emit('reorder', pointer.sourceId, targetId)
+    } else if (!pointer.scrolling && !pointer.dragging && pointer.type === 'touch' && Math.abs(deltaX) > 52 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
       emit('swipe', deltaX < 0 ? 1 : -1)
-      suppressNextClick()
+      pointer.swiping = true
     }
-    draggingId.value = ''
+    if (pointer.scrolling || pointer.swiping || pointer.dragging) suppressNextClick()
     cleanPointer()
-    pointer = undefined
   }
   
   function suppressNextClick() {
@@ -185,10 +182,9 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     }, 100)
   }
   
-  function cancelPointer() {
-    draggingId.value = ''
+  function cancelPointer(event: PointerEvent) {
+    if (pointer?.id !== event.pointerId) return
     cleanPointer()
-    pointer = undefined
   }
   
   function openItem(event: MouseEvent, item: LauncherItem) {
@@ -206,5 +202,8 @@ export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: 
     cleanPointer()
     if (suppressClickTimer) window.clearTimeout(suppressClickTimer)
   })
-  return { draggingId, dragPosition, draggedItem, onPointerDown, openItem }
+  // A narrow gap may be hit-tested as the adjacent button. Only a confirmed
+  // horizontal cell swipe may share the grid preview with gap gestures.
+  const canPreviewSwipe = () => !pointer || pointer.swiping
+  return { draggingId, dragPosition, draggedItem, onPointerDown, openItem, canPreviewSwipe }
 }

@@ -1,3 +1,4 @@
+import { openSystemSettings, openLaunchpad } from './shell'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -34,19 +35,29 @@ test.afterEach(async ({ page }) => {
 async function openWorkspaceMenu(page: Page) {
   const trigger = page.locator('.home-workspace-trigger')
   if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
-  await expect(page.getByRole('group', { name: '切换工作区' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Mission Control' })).toBeVisible()
 }
 function workspaceChip(page: Page, name: string) {
-  return page.getByRole('group', { name: '切换工作区' }).getByRole('button', { name, exact: true })
+  return page.getByRole('dialog', { name: 'Mission Control' }).getByRole('button', { name: `切换到 ${name}`, exact: true })
 }
 function workspaceNames(page: Page) {
-  return page.locator('.home-workspace-tab').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))
+  return page.locator('.mission-space-name strong').allTextContents()
 }
 async function createWorkspace(page: Page, name: string) {
   await openWorkspaceMenu(page)
   await page.getByRole('button', { name: '新建工作区' }).click()
   await page.getByRole('textbox', { name: '工作区名称' }).fill(name)
-  await page.getByRole('button', { name: '创建', exact: true }).click()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('.mission-control')).toHaveCount(0)
+}
+async function expectLocalShortcut(page: Page, title: string, visible: boolean) {
+  await page.keyboard.press('Control+f')
+  const search = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
+  await search.fill(title)
+  await expect(page.getByRole('option', { name: title, exact: true })).toHaveCount(visible ? 1 : 0)
+  if (!visible) await expect(page.locator('.spotlight-empty')).toContainText('没有匹配的快捷入口')
+  await search.press('Escape')
+  await expect(search).toHaveCount(0)
 }
 async function openWorkspaceActions(page: Page, name: string) {
   await openWorkspaceMenu(page)
@@ -81,9 +92,12 @@ test('horizontal arrows in composite menus do not turn the homepage', async ({ p
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), showSearchBar: true, showClock: true }))
   })
   await page.reload()
+  await openLaunchpad(page)
   const currentPage = page.locator('.page-dot[aria-current="page"]')
   const initialPage = await currentPage.getAttribute('aria-label')
 
+  await page.locator('[data-menu="显示"]').click()
+  await page.getByRole('menuitem', {name:'网页搜索'}).click()
   const enginePicker = page.getByRole('button', { name: '当前搜索引擎：Baidu' })
   await enginePicker.click()
   const engineOption = page.getByRole('option', { name: /Baidu/ })
@@ -92,7 +106,9 @@ test('horizontal arrows in composite menus do not turn the homepage', async ({ p
   await expect(currentPage).toHaveAttribute('aria-label', initialPage!)
   await expect(engineOption).toBeFocused()
   await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
 
+  await openLaunchpad(page)
   const shortcut = page.locator('.shortcut-page[aria-hidden="false"] [data-item-id="jd"] .shortcut-open')
   await shortcut.focus()
   await page.keyboard.press('Shift+F10')
@@ -111,6 +127,7 @@ test('keyboard page turns keep focus on the corresponding shortcut', async ({ pa
   })
   await page.reload()
 
+  await openLaunchpad(page)
   const activePage = page.locator('.shortcut-page[aria-hidden="false"]')
   const secondShortcut = activePage.locator('.shortcut-open').nth(1)
   await secondShortcut.focus()
@@ -125,28 +142,29 @@ test('recovers a browser-cached shortcut chunk failure with an explicit page rel
   let failChunk = true
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
-  await page.route(/(?:ShortcutGrid-[^/]+\.js|src\/components\/ShortcutGrid\.vue)(?:\?.*)?$/, async (route) => {
+  await page.route(/(?:launchpad-[^/]+\.js|src\/shell\/Launchpad\.vue)(?:\?.*)?$/, async (route) => {
     chunkRequests += 1
     if (failChunk) await route.abort('failed')
     else await route.continue()
   })
   await page.reload()
 
-  await expect(page.getByRole('alert').filter({ hasText: '快捷入口暂时无法加载' })).toBeVisible()
+  await page.locator('.home-dock [data-system="launchpad"]').click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Launchpad暂时无法加载' })).toBeVisible()
   await expect(page.getByRole('button', { name: '重试加载', exact: true })).toBeVisible()
   // Native import() can retain the failed module in the document's module map.
   // A fresh document must recover even when retrying the same URL cannot.
   failChunk = false
   const failedRequests = chunkRequests
   await page.getByRole('button', { name: '重新加载页面', exact: true }).click()
-  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
+  await openLaunchpad(page)
   expect(chunkRequests).toBeGreaterThan(failedRequests)
   expect(pageErrors).toEqual([])
 })
 
 test('creates a shortcut and keeps it after reloading the new tab', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Infinity 新标签页' })).toBeVisible()
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
 
   const dialog = page.locator('.shortcut-dialog')
@@ -156,18 +174,20 @@ test('creates a shortcut and keeps it after reloading the new tab', async ({ pag
   await dialog.getByRole('button', { name: '保存' }).click()
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))).toContain('E2E Example')
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '第2页', exact: true }).click()
+  await openLaunchpad(page)
   await expect(page.getByRole('button', { name: '打开E2E Example' })).toBeVisible()
 
   await page.reload()
   await page.getByRole('button', { name: '第2页', exact: true }).click()
+  await openLaunchpad(page)
   await expect(page.getByRole('button', { name: '打开E2E Example' })).toBeVisible()
 })
 
 test('accepts and preserves shortcut titles up to the shared 80-character limit', async ({ page }) => {
   const title = '长'.repeat(80)
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   const titleInput = dialog.getByPlaceholder('例如：GitHub')
@@ -191,7 +211,7 @@ test('creates and restores a shortcut when native randomUUID is unavailable', as
 
   await expect.poll(() => page.evaluate(() => typeof crypto.randomUUID)).toBe('undefined')
   await expect.poll(() => page.evaluate(() => typeof crypto.getRandomValues)).toBe('function')
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   await dialog.getByPlaceholder('例如：GitHub').fill('Fallback ID Example')
@@ -205,16 +225,16 @@ test('creates and restores a shortcut when native randomUUID is unavailable', as
   })
   expect(shortcutId).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i)
 
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await page.reload()
   await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Fallback ID Example')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Fallback ID Example')
   await expect(page.getByRole('option', { name: /Fallback ID Example/ })).toBeVisible()
 })
 
 test('shortcut dialog traps keyboard focus, exposes dialog semantics, and restores its trigger', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'home')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const addShortcut = settings.getByRole('button', { name: /添加快捷入口/ })
   await addShortcut.click()
 
@@ -253,8 +273,8 @@ test('touch shortcut dialog does not auto-focus a text field', async ({ page }) 
       : originalMatchMedia(query)
   })
   await page.reload()
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: /添加快捷入口/ }).click()
+  await openSystemSettings(page, 'home')
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: /添加快捷入口/ }).click()
 
   const dialog = page.getByRole('dialog', { name: '添加快捷入口' })
   await expect(dialog.getByRole('button', { name: '关闭' })).toBeFocused()
@@ -270,59 +290,50 @@ test('minimal mode keeps search available and restores the homepage with Escape'
   await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toHaveCount(0)
   await expect(page.locator('.home-widget-shelf')).toBeVisible()
 
-  const enterMinimalMode = page.getByRole('button', { name: '进入极简模式' })
-  await enterMinimalMode.click()
-  await expect(page.getByRole('button', { name: '退出极简模式' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('.home-widget-shelf')).toHaveCount(0)
-  await expect(page.locator('.home-workspace-bar')).toHaveCount(0)
+  await page.locator('[data-menu="Inftab"]').click()
+  await page.getByRole('menuitem', { name: '进入极简模式' }).click()
+  await expect(page.getByRole('button', { name: '退出极简模式' })).toBeVisible()
+  await expect(page.locator('.home-widget-shelf')).toBeHidden()
+  await expect(page.locator('.menu-bar')).toHaveCount(0)
   await expect(page.locator('.shortcut-grid-wrap')).toHaveCount(0)
   await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toBeFocused()
 
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '进入极简模式' })).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.locator('.menu-bar')).toBeVisible()
   await expect(page.locator('.home-widget-shelf')).toBeVisible()
-  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toHaveCount(0)
 })
 
-test('workspace tabs isolate shortcuts and persist the active workspace', async ({ page }) => {
+test('Spaces isolate shortcuts and persist the active workspace', async ({ page }) => {
   await createWorkspace(page, '工作区 1')
   await expect(page.locator('.home-workspace-trigger')).toContainText('工作区 1')
-
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  await page.getByRole('button', { name: /添加快捷入口/ }).click()
-  const dialog = page.locator('.shortcut-dialog')
+  await page.locator('[data-menu="文件"]').click()
+  await page.getByRole('menuitem', { name: /新建快捷入口/ }).click()
+  const dialog = page.locator('.shortcut-editor')
   await dialog.getByPlaceholder('例如：GitHub').fill('Workspace only')
   await dialog.getByPlaceholder('https://example.com').fill('https://workspace.example/')
   await dialog.getByRole('button', { name: '保存' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
-  const shortcut = page.locator('.shortcut-cell').filter({ has: page.getByRole('button', { name: '打开Workspace only' }) })
-  if (!(await shortcut.isVisible())) await page.getByRole('button', { name: '第2页', exact: true }).click()
-  await shortcut.click({ button: 'right' })
+  const shortcut = page.locator('.desktop-icon[aria-label="Workspace only"]')
+  await shortcut.press('Shift+F10')
   await page.getByRole('menuitem', { name: '固定到 Dock' }).click()
-  const dock = page.getByRole('navigation', { name: '常驻 Dock' })
-  await expect(dock.getByRole('button', { name: '打开Workspace only' })).toBeVisible()
-
-  await page.keyboard.press('Control+f')
-  const localSearch = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
-  await localSearch.fill('Workspace only')
-  await expect(page.getByRole('option', { name: /Workspace only/ })).toBeVisible()
+  const pin = page.locator('.home-dock').getByRole('button', { name: '打开Workspace only' })
+  await expect(pin).toBeVisible()
+  await expectLocalShortcut(page, 'Workspace only', true)
 
   await openWorkspaceMenu(page)
-  await page.getByRole('button', { name: '主页', exact: true }).click()
-  await expect(dock).toHaveCount(0)
-  await localSearch.fill('Workspace only')
-  await expect(page.locator('.local-search-empty')).toContainText('没有匹配的快捷入口')
-
+  await workspaceChip(page, '主页').click()
+  await expect(pin).toHaveCount(0)
+  await expect(shortcut).toHaveCount(0)
+  await expectLocalShortcut(page, 'Workspace only', false)
   await openWorkspaceMenu(page)
-  await page.getByRole('button', { name: '工作区 1', exact: true }).click()
-  await expect(dock.getByRole('button', { name: '打开Workspace only' })).toBeVisible()
+  await workspaceChip(page, '工作区 1').click()
+  await expect(pin).toBeVisible()
+  await expect(shortcut).toBeVisible()
   await page.reload()
   await expect(page.locator('.home-workspace-trigger')).toContainText('工作区 1')
-  await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Workspace only')
-  await expect(page.getByRole('option', { name: /Workspace only/ })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: '常驻 Dock' }).getByRole('button', { name: '打开Workspace only' })).toBeVisible()
+  await expect(pin).toBeVisible()
+  await expectLocalShortcut(page, 'Workspace only', true)
 
   await openWorkspaceActions(page, '工作区 1')
   await page.getByRole('menuitem', { name: '重命名' }).click()
@@ -336,11 +347,12 @@ test('workspace tabs isolate shortcuts and persist the active workspace', async 
   await expect(confirmation).toContainText('会移回“主页”')
   await confirmation.getByRole('button', { name: '确认删除' }).click()
   await expect(page.locator('.home-workspace-trigger')).toContainText('主页')
-  await expect(page.getByRole('option', { name: /Workspace only/ })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: '常驻 Dock' }).getByRole('button', { name: '打开Workspace only' })).toBeVisible()
+  await expect(shortcut).toBeVisible()
+  await expect(pin).toBeVisible()
+  await expectLocalShortcut(page, 'Workspace only', true)
 })
 
-test('workspace tabs can be reordered without moving the homepage and persist their order', async ({ page }) => {
+test('Spaces can be reordered without moving the homepage and persist their order', async ({ page }) => {
   await createWorkspace(page, '工作区 1')
   await createWorkspace(page, '工作区 2')
   await openWorkspaceMenu(page)
@@ -421,11 +433,11 @@ test('a custom search engine can be added and used from the homepage', async ({ 
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), showSearchBar: true, showClock: true }))
   })
   await page.reload()
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'search')
   await page.getByPlaceholder('例如：维基百科').fill('Example Search')
   await page.getByPlaceholder('https://example.com/search?q={query}').fill('https://search.example/find?q={query}')
   await page.getByRole('button', { name: '添加搜索引擎' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await page.route('https://search.example/**', (route) => route.fulfill({
     status: 200,
     contentType: 'text/html',
@@ -446,7 +458,7 @@ test('exports in-memory edits after browser storage rejects a save', async ({ pa
       return originalSetItem.call(this, key, value)
     }
   })
-  await page.getByRole('button', { name: '打开待办事项' }).click()
+  await page.locator('.desktop-icon[data-item-id="todos"]').click()
   const todoInput = page.getByRole('textbox', { name: '添加一项待办' })
   await todoInput.fill('Recover this unsaved note')
   await todoInput.press('Enter')
@@ -476,7 +488,7 @@ test('clears a storage warning after the failed key saves successfully', async (
       value: (value: boolean) => { shouldFail = value },
     })
   })
-  await page.getByRole('button', { name: '打开待办事项' }).click()
+  await page.locator('.desktop-icon[data-item-id="todos"]').click()
   const todoInput = page.getByRole('textbox', { name: '添加一项待办' })
   await todoInput.fill('Save again after storage recovers')
   await todoInput.press('Enter')
@@ -498,10 +510,10 @@ test('names backup downloads with the local date near UTC midnight', async ({ br
     const page = await context.newPage()
     await page.clock.install({ time: new Date('2026-10-12T16:30:00.000Z') })
     await page.goto('/')
-    await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+    await openSystemSettings(page, 'data')
 
     const downloadPromise = page.waitForEvent('download')
-    await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '导出 JSON 备份' }).click()
+    await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '导出 JSON 备份' }).click()
     const download = await downloadPromise
 
     expect(download.suggestedFilename()).toBe('inftab-backup-2026-10-13.json')
@@ -528,8 +540,8 @@ test('restores a valid backup only after confirmation and keeps it after reload'
     activeHomeWorkspaceId: 'default',
   }
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'data')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const shortcutsBeforeImport = await page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))
   await settings.locator('input[accept="application/json,.json"]').setInputFiles({
     name: 'valid-workspace.json',
@@ -547,7 +559,7 @@ test('restores a valid backup only after confirmation and keeps it after reload'
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.todos.v1'))).toContain('Restored todo')
   await page.reload()
   await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Restored Shortcut')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Restored Shortcut')
   await expect(page.getByRole('option', { name: /Restored Shortcut/ })).toBeVisible()
 })
 
@@ -570,7 +582,7 @@ test('backup import preview lists habits and home workspaces before restoring da
     ],
     activeHomeWorkspaceId: 'default',
   }
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'data')
   await page.locator('input[accept="application/json,.json"]').setInputFiles({
     name: 'workspace.json',
     mimeType: 'application/json',
@@ -603,8 +615,8 @@ test('malformed backup collections fail before preview or changing local data', 
     weatherCity: '上海',
   }
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'data')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settings.locator('input[accept="application/json,.json"]').setInputFiles({
     name: 'malformed-workspace.json',
     mimeType: 'application/json',
@@ -617,8 +629,8 @@ test('malformed backup collections fail before preview or changing local data', 
 })
 
 test('backup import explains shortcut and folder ID collisions before preview', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'data')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const downloadPromise = page.waitForEvent('download')
   await settings.getByRole('button', { name: '导出 JSON 备份' }).click()
   const download = await downloadPromise
@@ -643,7 +655,7 @@ test('backup import explains shortcut and folder ID collisions before preview', 
 })
 
 test('shortcut deletion can be cancelled and requires confirmation', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   await dialog.getByPlaceholder('例如：GitHub').fill('Keep Until Confirmed')
@@ -651,8 +663,9 @@ test('shortcut deletion can be cancelled and requires confirmation', async ({ pa
   await dialog.getByRole('button', { name: '保存' }).click()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))).toContain('Keep Until Confirmed')
   const savedShortcutsBeforeCancel = await page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
+  await openLaunchpad(page)
   const cell = page.locator('.shortcut-cell').filter({ has: page.getByRole('button', { name: '打开Keep Until Confirmed' }) })
   if (!(await cell.isVisible())) await page.getByRole('button', { name: '第2页', exact: true }).click()
   await cell.click({ button: 'right' })
@@ -692,7 +705,7 @@ test('pointer dragging a built-in shortcut reorders and persists the launcher', 
 
 test('keyboard launcher search opens the matching built-in panel', async ({ page }) => {
   await page.keyboard.press('Control+f')
-  const search = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+  const search = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
   await expect(search).toBeFocused()
   await search.fill('天气')
   await page.getByRole('option', { name: /天气/ }).click()
@@ -745,7 +758,7 @@ test('every built-in panel route loads and closes without a runtime error', asyn
   const wallpaperTrigger = page.locator('.shortcut-page[aria-hidden="false"] [data-item-id="wallpapers"] .shortcut-open')
   await expect(wallpaperTrigger).toHaveCount(1)
   await wallpaperTrigger.click()
-  const wallpaperSettings = page.getByRole('dialog', { name: '设置' })
+  const wallpaperSettings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await expect(wallpaperSettings).toBeVisible()
   await expect(wallpaperSettings.locator('.panel-loading')).toHaveCount(0)
   await wallpaperSettings.getByRole('button', { name: '关闭' }).click()
@@ -770,7 +783,7 @@ test('large local lists skip rendering offscreen rows without hiding their recor
   await page.reload()
   const search = async (term: string) => {
     await page.keyboard.press('Control+f')
-    const input = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+    const input = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
     await input.fill(term)
     await page.getByRole('option', { name: new RegExp(term) }).click()
   }
@@ -862,8 +875,8 @@ test('news widget loads only after enabling it and labels the feed and article s
         ? JSON.stringify([9101])
         : JSON.stringify({ id: 9101, type: 'story', title: 'Opt-in news story', url: 'https://source.example/news', score: 42, descendants: 9 }),
     }))
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settings.getByLabel('显示热门资讯小组件').check()
   await settings.getByRole('button', { name: '关闭' }).click()
 
@@ -883,13 +896,13 @@ test('news widget loads only after enabling it and labels the feed and article s
 })
 
 test('launcher search shortcut works while the homepage search bar is hidden', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'search')
   await page.getByLabel('显示搜索栏').uncheck()
   await page.getByRole('button', { name: '关闭' }).click()
   await expect(page.locator('.search-area')).toHaveCount(0)
 
   await page.keyboard.press('Control+f')
-  const search = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+  const search = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
   await expect(search).toBeFocused()
   await search.fill('天气')
   await search.press('Enter')
@@ -899,20 +912,20 @@ test('launcher search shortcut works while the homepage search bar is hidden', a
   await expect(page.locator('.search-area')).toHaveCount(0)
 })
 
-test('reduced-motion preference keeps page effects but caps their duration', async ({ page }) => {
+test('changing reduced motion during a particle turn clears the canvas and keeps the destination', async ({ page }) => {
   await page.evaluate(() => {
     const key = 'inftab.preferences.v1'
     const preferences = JSON.parse(localStorage.getItem(key) ?? '{}')
     localStorage.setItem(key, JSON.stringify({ ...preferences, columns: 2, rows: 1, pageTransitionEffect: 'particles', pageTransitionMs: 1800 }))
   })
-  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.reload()
 
+  await openLaunchpad(page)
   const track = page.locator('.shortcut-pages')
   await expect(track).toHaveClass(/particles-mode/)
   await page.getByRole('button', { name: '第2页', exact: true }).click()
   await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', '第2页')
-  // The effect is an explicit choice in settings, so it still plays under reduced motion.
   await expect(page.locator('#shortcut-particle-canvas')).toHaveCount(1)
   await expect(page.locator('.particles-out')).toHaveCount(1)
   await expect(page.locator('.particles-in')).toHaveCount(1)
@@ -920,9 +933,14 @@ test('reduced-motion preference keeps page effects but caps their duration', asy
     cells.map((cell) => getComputedStyle(cell).animationDelay),
   )
   expect(new Set(entryDelays)).toEqual(new Set(['0s']))
-  // Long configured durations are capped so the motion stays gentle.
-  const outgoingStyle = await page.locator('.particles-out').evaluate((element) => element.getAttribute('style') ?? '')
-  expect(outgoingStyle).toContain('--outgoing-duration: 1200ms')
+  await expect(page.locator('.shortcut-grid-viewport')).toHaveCSS('--outgoing-duration', '1800ms')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('#shortcut-particle-canvas, .particles-out, .particles-in')).toHaveCount(0)
+  const active = track.locator('.shortcut-page[aria-hidden="false"]')
+  await expect(active).toHaveAttribute('data-page-index', '1')
+  await page.keyboard.press('ArrowLeft')
+  await expect(active).toHaveAttribute('data-page-index', '0')
+  await expect(page.locator('#shortcut-particle-canvas, .particles-out, .particles-in')).toHaveCount(0)
 })
 
 test('settings persist and the main view fits a narrow viewport', async ({ page }) => {
@@ -931,7 +949,7 @@ test('settings persist and the main view fits a narrow viewport', async ({ page 
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), showSearchBar: true, showClock: true }))
   })
   await page.reload()
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page)
   const showClock = page.getByLabel('显示时间和日期')
   await showClock.uncheck()
   await page.getByLabel('显示待办概览小组件').check()
@@ -952,7 +970,7 @@ test('settings persist and the main view fits a narrow viewport', async ({ page 
 })
 
 test('the browser top-sites widget is opt-in and explains website limitations', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示常用网站小组件').check()
   await page.getByRole('button', { name: '关闭' }).click()
 
@@ -1022,7 +1040,7 @@ test('settings changes synchronize between open tabs', async ({ page }) => {
   await secondTab.goto('/')
   await expect(secondTab.locator('.home-clock')).toBeVisible()
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page)
   await page.getByLabel('显示时间和日期').uncheck()
 
   await expect(page.locator('.home-clock')).toHaveCount(0)
@@ -1045,8 +1063,8 @@ test('selects a surviving note when its active note is deleted in another tab', 
   await page.reload()
   const secondTab = await context.newPage()
   await secondTab.goto('/')
-  await page.getByRole('button', { name: '打开笔记' }).click()
-  await secondTab.getByRole('button', { name: '打开笔记' }).click()
+  await page.locator('.desktop-icon[data-item-id="notes"]').click()
+  await secondTab.locator('.desktop-icon[data-item-id="notes"]').click()
   const secondNotesPanel = secondTab.getByRole('dialog', { name: '笔记' })
   await expect(secondNotesPanel.getByLabel('笔记标题')).toHaveValue('Active note')
   await secondNotesPanel.getByRole('button', { name: '删除笔记' }).click()
@@ -1064,8 +1082,8 @@ test('simultaneous settings changes in separate tabs do not overwrite each other
   const secondTab = await page.context().newPage()
   await secondTab.goto('/')
   await Promise.all([
-    page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
-    secondTab.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
+    openSystemSettings(page),
+    openSystemSettings(secondTab),
   ])
 
   await Promise.all([
@@ -1084,8 +1102,8 @@ test('simultaneous list additions in separate tabs are both retained', async ({ 
   const secondTab = await page.context().newPage()
   await secondTab.goto('/')
   await Promise.all([
-    page.getByRole('button', { name: '打开待办事项' }).click(),
-    secondTab.getByRole('button', { name: '打开待办事项' }).click(),
+    page.locator('.desktop-icon[data-item-id="todos"]').click(),
+    secondTab.locator('.desktop-icon[data-item-id="todos"]').click(),
   ])
 
   const firstPanel = page.getByRole('dialog', { name: '待办事项' })
@@ -1113,12 +1131,12 @@ test('simultaneous shortcut creations preserve launcher order and workspace memb
   const secondTab = await page.context().newPage()
   await secondTab.goto('/')
   await Promise.all([
-    page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
-    secondTab.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
+    openSystemSettings(page, 'home'),
+    openSystemSettings(secondTab, 'home'),
   ])
   await Promise.all([
-    page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: /添加快捷入口/ }).click(),
-    secondTab.getByRole('dialog', { name: '设置' }).getByRole('button', { name: /添加快捷入口/ }).click(),
+    page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: /添加快捷入口/ }).click(),
+    secondTab.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: /添加快捷入口/ }).click(),
   ])
 
   const firstDialog = page.locator('.shortcut-dialog')
@@ -1163,18 +1181,18 @@ test('simultaneous shortcut creations preserve launcher order and workspace memb
   expect(missingMemberships).toEqual([])
 
   await Promise.all([
-    page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click(),
-    secondTab.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click(),
+    page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click(),
+    secondTab.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click(),
   ])
   await secondTab.keyboard.press('Control+f')
-  const search = secondTab.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+  const search = secondTab.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
   await search.fill('First tab shortcut')
   await expect(secondTab.getByRole('option', { name: /First tab shortcut/ })).toBeVisible()
   await search.fill('Second tab shortcut')
   await expect(secondTab.getByRole('option', { name: /Second tab shortcut/ })).toBeVisible()
   await secondTab.reload()
   await secondTab.keyboard.press('Control+f')
-  await secondTab.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Second tab shortcut')
+  await secondTab.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Second tab shortcut')
   await expect(secondTab.getByRole('option', { name: /Second tab shortcut/ })).toBeVisible()
   await secondTab.close()
 })
@@ -1183,8 +1201,8 @@ test('simultaneous widget selections in separate tabs are combined', async ({ pa
   const secondTab = await page.context().newPage()
   await secondTab.goto('/')
   await Promise.all([
-    page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
-    secondTab.locator('.home-actions').getByRole('button', { name: '打开设置' }).click(),
+    openSystemSettings(page, 'components'),
+    openSystemSettings(secondTab, 'components'),
   ])
 
   await Promise.all([
@@ -1212,8 +1230,8 @@ test('simultaneous workspace creation in separate tabs preserves both workspaces
   ).size)).toBe(3)
   await openWorkspaceMenu(page)
   await openWorkspaceMenu(secondTab)
-  await expect(page.locator('.home-workspace-tab')).toHaveCount(3)
-  await expect(secondTab.locator('.home-workspace-tab')).toHaveCount(3)
+  await expect(page.locator('.mission-space-card')).toHaveCount(3)
+  await expect(secondTab.locator('.mission-space-card')).toHaveCount(3)
   await secondTab.close()
 })
 
@@ -1228,13 +1246,12 @@ test('a concurrent shortcut stays visible when another tab deletes its workspace
   )).toBe(true)
   const previous = await page.evaluate((key) => localStorage.getItem(key), storageKey)
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  await page.getByRole('button', { name: /添加快捷入口/ }).click()
+  await page.locator('[data-menu="文件"]').click()
+  await page.getByRole('menuitem', { name: /新建快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   await dialog.getByPlaceholder('例如：GitHub').fill('Concurrent link')
   await dialog.getByPlaceholder('https://example.com').fill('https://concurrent-workspace.example/')
   await dialog.getByRole('button', { name: '保存' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
   await expect.poll(() => page.evaluate((key) => {
     const workspaces = JSON.parse(localStorage.getItem(key) ?? '[]') as { name: string; itemIds: string[] }[]
     const shortcut = (JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]') as { id: string; title: string }[])
@@ -1250,9 +1267,8 @@ test('a concurrent shortcut stays visible when another tab deletes its workspace
   await confirmation.getByRole('button', { name: '确认删除' }).click()
 
   await expect(page.locator('.home-workspace-trigger')).toContainText('主页')
-  await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Concurrent link')
-  await expect(page.getByRole('option', { name: /Concurrent link/ })).toBeVisible()
+  await expect(page.locator('.desktop-icon[aria-label="Concurrent link"]')).toBeVisible()
+  await expectLocalShortcut(page, 'Concurrent link', true)
   await expect.poll(() => page.evaluate((key) => {
     const workspaces = JSON.parse(localStorage.getItem(key) ?? '[]') as { id: string; itemIds: string[] }[]
     const shortcut = (JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]') as { id: string; title: string }[])
@@ -1263,7 +1279,7 @@ test('a concurrent shortcut stays visible when another tab deletes its workspace
 })
 
 test('home widgets open their panel, reorder, and can be removed', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示待办概览小组件').check()
   await page.getByLabel('显示倒计时小组件').check()
   await page.getByRole('button', { name: '关闭' }).click()
@@ -1282,14 +1298,14 @@ test('home widgets open their panel, reorder, and can be removed', async ({ page
 
   await page.reload()
   await expect(widgetTitles).toHaveText(['待办概览', '倒计时'])
-  const activePageBeforeWidgetScroll = await page.locator('.page-dot[aria-current="page"]').getAttribute('aria-label')
+  const before = await page.locator('.desktop-surface').evaluate(el=>el.scrollTop)
   const widgetScrollPrevented = await page.locator('.home-widget-shelf').evaluate((element) => {
     const event = new WheelEvent('wheel', { deltaX: 80, bubbles: true, cancelable: true })
     element.dispatchEvent(event)
     return event.defaultPrevented
   })
   expect(widgetScrollPrevented).toBe(false)
-  await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', activePageBeforeWidgetScroll ?? '')
+  expect(await page.locator('.desktop-surface').evaluate(el=>el.scrollTop)).toBe(before)
   await page.getByRole('button', { name: '打开倒计时' }).click()
   await expect(page.getByRole('dialog', { name: '纪念日与倒计时' })).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
@@ -1298,41 +1314,39 @@ test('home widgets open their panel, reorder, and can be removed', async ({ page
 })
 
 test('enabled home widgets remain visible and scrollable in a short viewport', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示待办概览小组件').check()
   await page.getByRole('button', { name: '关闭' }).click()
   await page.setViewportSize({ width: 390, height: 480 })
 
   const shelf = page.getByRole('region', { name: '首页小组件' })
   await expect(shelf).toBeVisible()
-  const home = page.locator('.home')
-  await expect(home).toHaveClass(/home-scrollable/)
-  const activePage = await page.locator('.page-dot[aria-current="page"]').getAttribute('aria-label')
-  await page.mouse.move(195, 400)
+  const desktop = page.locator('.desktop-surface')
+  await desktop.hover()
   await page.mouse.wheel(0, 120)
-  await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', activePage ?? '')
+  await expect.poll(() => desktop.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  expect(await page.locator('.mac-shell').evaluate(el => el.scrollTop)).toBe(0)
+  await expect(shelf).toBeInViewport()
 })
 
-test('touch scrolling over shortcuts scrolls a short homepage without starting a drag', async ({ browser, page }) => {
+test('touch scrolling over shortcuts scrolls overflow Launchpad rows without starting a drag', async ({ browser, page }) => {
   const context = await browser.newContext({
-    viewport: { width: 390, height: 480 },
+    viewport: { width: 390, height: 568 },
     isMobile: true,
     hasTouch: true,
   })
   try {
     const touchPage = await context.newPage()
     await touchPage.addInitScript(() => {
-      localStorage.setItem('inftab.preferences.v1', JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+      localStorage.setItem('inftab.preferences.v1', JSON.stringify({ rows: 8, columns: 4, iconSize: 72 }))
     })
     await touchPage.goto(new URL(page.url()).origin)
-    const home = touchPage.locator('.home.home-scrollable')
+    await openLaunchpad(touchPage)
+    const home = touchPage.locator('.launchpad-pages')
     const activeGrid = touchPage.locator('.shortcut-page[aria-hidden="false"]')
     const shortcut = activeGrid.locator('.shortcut-open').first()
     await expect(home).toBeVisible()
     await expect.poll(() => home.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
-    // The lazy widget can change the grid's position after the grid itself loads.
-    await expect(touchPage.getByRole('textbox', { name: '快速添加待办', exact: true })).toBeVisible()
     await shortcut.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     const scrollBeforeGesture = await home.evaluate((element) => element.scrollTop)
 
@@ -1343,7 +1357,7 @@ test('touch scrolling over shortcuts scrolls a short homepage without starting a
     expect(x).toBeGreaterThan(0)
     expect(x).toBeLessThan(390)
     expect(y).toBeGreaterThan(80)
-    expect(y).toBeLessThan(480)
+    expect(y).toBeLessThan(568)
     expect(await shortcut.evaluate((element, point) => element.contains(document.elementFromPoint(point.x, point.y)), { x, y })).toBe(true)
     const cdp = await context.newCDPSession(touchPage)
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] })
@@ -1380,7 +1394,7 @@ test('touch scrolling over shortcuts scrolls a short homepage without starting a
   }
 })
 
-test('touch gestures over the mobile widget shelf allow both page and shelf scrolling', async ({ browser, page }) => {
+test('mobile widgets scroll vertically without moving the desktop', async ({ browser, page }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 480 },
     isMobile: true,
@@ -1394,13 +1408,12 @@ test('touch gestures over the mobile widget shelf allow both page and shelf scro
       }))
     })
     await touchPage.goto(new URL(page.url()).origin)
-    const home = touchPage.locator('.home.home-scrollable')
+    const home = touchPage.locator('.mac-shell')
     const shelf = touchPage.locator('.home-widget-shelf')
     const firstCard = touchPage.locator('.home-widget-card').first()
     await expect(home).toBeVisible()
     await expect(shelf).toBeVisible()
-    await expect.poll(() => home.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
-    await expect.poll(() => shelf.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+    await expect.poll(() => shelf.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
 
     const cdp = await context.newCDPSession(touchPage)
     const bounds = await firstCard.boundingBox()
@@ -1411,22 +1424,16 @@ test('touch gestures over the mobile widget shelf allow both page and shelf scro
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 45, id: 1 }] })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 90, id: 1 }] })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-
-    const nextX = x - 100
-    const shelfY = (await firstCard.boundingBox())?.y ?? y
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: shelfY + 25, id: 2 }] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 45, y: shelfY + 25, id: 2 }] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: nextX, y: shelfY + 25, id: 2 }] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await expect.poll(() => shelf.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
+    await expect.poll(() => shelf.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect(await shelf.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    expect(await home.evaluate(el=>el.scrollTop)).toBe(0)
     await cdp.detach()
   } finally {
     await context.close()
   }
 })
 
-test('touch gestures over the mobile dock allow both page and dock scrolling', async ({ browser, page }) => {
+test('Dock swipes open Launchpad or scroll horizontally without moving the shell', async ({ browser, page }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 480 },
     isMobile: true,
@@ -1441,12 +1448,11 @@ test('touch gestures over the mobile dock allow both page and dock scrolling', a
       }))
     })
     await touchPage.goto(new URL(page.url()).origin)
-    const home = touchPage.locator('.home.home-scrollable')
+    const home = touchPage.locator('.mac-shell')
     const dock = touchPage.locator('.home-dock-track')
-    const dockItem = touchPage.locator('.home-dock-item').first()
+    const dockItem = touchPage.locator('.home-dock-item').nth(3)
     await expect(home).toBeVisible()
     await expect(dock).toBeVisible()
-    await expect.poll(() => home.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
     await expect.poll(() => dock.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
     const cdp = await context.newCDPSession(touchPage)
     const bounds = await dockItem.boundingBox()
@@ -1457,7 +1463,8 @@ test('touch gestures over the mobile dock allow both page and dock scrolling', a
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 45, id: 1 }] })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 90, id: 1 }] })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    await expect(touchPage.locator('.launchpad')).toBeVisible()
+    expect(await home.evaluate(el=>el.scrollTop)).toBe(0)
     const nextX = x - 100
     const dockY = (await dockItem.boundingBox())?.y ?? y
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: dockY + 10, id: 2 }] })
@@ -1472,7 +1479,7 @@ test('touch gestures over the mobile dock allow both page and dock scrolling', a
 })
 
 test('calendar home widget can be enabled and opens the interactive calendar panel', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示月历小组件').check()
   await page.getByRole('button', { name: '关闭' }).click()
 
@@ -1490,8 +1497,8 @@ test('calendar home widget can be enabled and opens the interactive calendar pan
 })
 
 test('weather home widget shows the current city reading and opens its panel', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settingsPanel = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settingsPanel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settingsPanel.getByLabel('显示天气小组件').check()
   await settingsPanel.getByRole('button', { name: '关闭' }).click()
 
@@ -1511,7 +1518,7 @@ test('weather panel can search for another city after its initial forecast loads
       : { id: 2, name: '北京', admin1: '北京', country: '中国', latitude: 39.9, longitude: 116.4 }
     await route.fulfill({ json: { results: [city] } })
   })
-  await page.getByRole('button', { name: '打开天气' }).click()
+  await page.locator('.desktop-icon[data-item-id="weather"]').click()
   const panel = page.getByRole('dialog', { name: '天气' })
   await expect(panel.locator('.weather-place h3')).toHaveText('上海')
   await panel.getByRole('textbox', { name: '搜索城市天气' }).fill('北京')
@@ -1537,15 +1544,15 @@ test('weather widget keeps its source and the homepage usable while offline, the
   await page.route('https://api.open-meteo.com/**', (route) => route.fulfill({
     json: { current: { temperature_2m: 20, weather_code: 1 } },
   }))
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settingsPanel = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settingsPanel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settingsPanel.getByLabel('显示天气小组件').check()
   await settingsPanel.getByRole('button', { name: '关闭' }).click()
 
   const widget = page.locator('[data-widget-id="weather-summary"]')
   await expect(widget.getByRole('status')).toContainText('天气服务暂时不可用')
   await expect(widget.getByRole('link', { name: '天气数据由 Open-Meteo 提供' })).toHaveAttribute('href', 'https://open-meteo.com/')
-  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toBeVisible()
 
   await widget.getByRole('button', { name: '重试获取天气' }).click()
@@ -1556,8 +1563,8 @@ test('weather widget keeps its source and the homepage usable while offline, the
 test('focus timer widget stays in sync with the panel and survives a reload', async ({ page }) => {
   const startedAt = new Date('2026-11-20T12:00:00Z')
   await page.clock.setFixedTime(startedAt)
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settingsPanel = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settingsPanel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settingsPanel.getByLabel('显示专注计时小组件').check()
   await settingsPanel.getByRole('button', { name: '关闭' }).click()
 
@@ -1584,8 +1591,8 @@ test('focus timer widget stays in sync with the panel and survives a reload', as
 })
 
 test('bookmark widget keeps its extension permission boundary on the website', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settingsPanel = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settingsPanel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settingsPanel.getByLabel('显示书签概览小组件').check()
   await settingsPanel.getByRole('button', { name: '关闭' }).click()
 
@@ -1596,8 +1603,8 @@ test('bookmark widget keeps its extension permission boundary on the website', a
 })
 
 test('history widget keeps its extension permission boundary on the website', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settingsPanel = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settingsPanel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settingsPanel.getByLabel('显示最近访问小组件').check()
   await settingsPanel.getByRole('button', { name: '关闭' }).click()
 
@@ -1608,7 +1615,7 @@ test('history widget keeps its extension permission boundary on the website', as
 })
 
 test('countdowns can be created, edited, deleted, and persist across reloads', async ({ page }) => {
-  await page.getByRole('button', { name: '打开纪念日' }).click()
+  await page.locator('.desktop-icon[data-item-id="countdowns"]').click()
   const panel = page.getByRole('dialog', { name: '纪念日与倒计时' })
   await expect(panel).toBeVisible()
 
@@ -1628,7 +1635,7 @@ test('countdowns can be created, edited, deleted, and persist across reloads', a
 
   await page.reload()
   const reloadedPanel = page.getByRole('dialog', { name: '纪念日与倒计时' })
-  await page.getByRole('button', { name: '打开纪念日' }).click()
+  await page.locator('.desktop-icon[data-item-id="countdowns"]').click()
   await expect(reloadedPanel.getByText('春季旅行')).toBeVisible()
   await reloadedPanel.getByRole('button', { name: '删除春季旅行' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click()
@@ -1637,14 +1644,14 @@ test('countdowns can be created, edited, deleted, and persist across reloads', a
 })
 
 test('notes widget previews the selected note and opens the notes panel', async ({ page }) => {
-  await page.getByRole('button', { name: '打开笔记' }).click()
+  await page.locator('.desktop-icon[data-item-id="notes"]').click()
   const notesPanel = page.getByRole('dialog', { name: '笔记' })
   await notesPanel.getByRole('button', { name: '新建笔记' }).click()
   await notesPanel.getByLabel('笔记标题').fill('发布检查')
   await notesPanel.getByLabel('笔记内容').fill('确认打包、回归和发布记录。')
   await notesPanel.getByRole('button', { name: '关闭' }).click()
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示便签小组件').check()
   await page.getByRole('button', { name: '关闭' }).click()
 
@@ -1661,7 +1668,7 @@ test('notes widget previews the selected note and opens the notes panel', async 
 
 test('desktop widget shelf fits every enabled widget into a responsive grid', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('显示待办概览小组件').check()
   await page.getByLabel('显示倒计时小组件').check()
   await page.getByLabel('显示便签小组件').check()
@@ -1716,8 +1723,8 @@ test('applying a widget preset persists its order and keeps size and dock settin
     }))
   })
   await page.reload()
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settings.getByRole('button', { name: '应用日常效率组件方案' }).click()
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').homeWidgetIds))
     .toEqual(['todo-summary', 'habits-summary', 'focus-timer-summary', 'countdown-summary', 'notes-summary'])
@@ -1736,16 +1743,17 @@ test('applying a widget preset persists its order and keeps size and dock settin
 })
 
 test('lazy folder editor creates and opens a folder with selected shortcuts', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const editor = page.getByRole('dialog', { name: '新建文件夹' })
   await editor.getByLabel('文件夹名称').fill('工作')
   await editor.getByRole('checkbox', { name: /京东商城/ }).check()
   await editor.getByRole('checkbox', { name: /天猫精选/ }).check()
   await editor.getByRole('button', { name: '保存文件夹' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
   await page.getByRole('button', { name: '第2页', exact: true }).click()
+  await openLaunchpad(page)
   await page.getByRole('button', { name: '打开工作' }).click()
   const folder = page.getByRole('dialog', { name: '工作' })
   await expect(folder).toContainText('京东商城')
@@ -1756,15 +1764,16 @@ test('opening every shortcut in a folder creates a new browser tab for each site
   await page.context().route(/^https:\/\/www\.(?:jd|tmall)\.com\//, (route) => route.fulfill({
     contentType: 'text/html', body: '<title>Folder shortcut test</title>',
   }))
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const editor = page.getByRole('dialog', { name: '新建文件夹' })
   await editor.getByLabel('文件夹名称').fill('批量打开')
   await editor.getByRole('checkbox', { name: /京东商城/ }).check()
   await editor.getByRole('checkbox', { name: /天猫精选/ }).check()
   await editor.getByRole('button', { name: '保存文件夹' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '第2页', exact: true }).click()
+  await openLaunchpad(page)
   await page.getByRole('button', { name: '打开批量打开' }).click()
   const folder = page.getByRole('dialog', { name: '批量打开' })
   const openedPages: Page[] = []
@@ -1779,13 +1788,13 @@ test('opening every shortcut in a folder creates a new browser tab for each site
 })
 
 test('keyboard launcher search finds and opens a shortcut stored inside a folder', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const editor = page.getByRole('dialog', { name: '新建文件夹' })
   await editor.getByLabel('文件夹名称').fill('工作')
   await editor.getByRole('checkbox', { name: /京东商城/ }).check()
   await editor.getByRole('button', { name: '保存文件夹' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
   await page.evaluate(() => {
     Object.defineProperty(window, '__openedShortcutUrls', { configurable: true, value: [] as string[] })
@@ -1798,7 +1807,7 @@ test('keyboard launcher search finds and opens a shortcut stored inside a folder
     })
   })
   await page.keyboard.press('Control+f')
-  const search = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+  const search = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
   await search.fill('jd.com')
   const result = page.getByRole('option', { name: /工作 · 京东商城/ })
   await expect(result).toBeVisible()
@@ -1809,10 +1818,10 @@ test('keyboard launcher search finds and opens a shortcut stored inside a folder
 })
 
 test('pinned dock launchers stay available across pages and reloads', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('固定天气到 Dock').check()
   await page.getByLabel('固定待办事项到 Dock').check()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
   const dock = page.getByRole('navigation', { name: '常驻 Dock' })
   await expect(dock.getByRole('button', { name: '打开天气' })).toBeVisible()
@@ -1830,21 +1839,22 @@ test('pinned dock launchers stay available across pages and reloads', async ({ p
   const restoredDock = page.getByRole('navigation', { name: '常驻 Dock' })
   await expect(restoredDock.getByRole('button', { name: '打开待办事项' })).toBeVisible()
   await page.setViewportSize({ width: 390, height: 480 })
-  await expect(page.locator('.home')).toHaveClass(/home-scrollable/)
+  await expect(page.locator('.desktop-surface')).toHaveCSS('overflow-y','auto')
   await expect(restoredDock).toBeVisible()
   await restoredDock.getByRole('button', { name: '打开待办事项' }).click()
   await expect(page.getByRole('dialog', { name: '待办事项' })).toBeVisible()
 })
 
 test('pins a custom shortcut from its context menu and restores it after reload', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   await dialog.getByPlaceholder('例如：GitHub').fill('Dock Example')
   await dialog.getByPlaceholder('https://example.com').fill('https://example.org/dock')
   await dialog.getByRole('button', { name: '保存' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
+  await openLaunchpad(page)
   const shortcut = page.locator('.shortcut-cell').filter({ has: page.getByRole('button', { name: '打开Dock Example' }) })
   if (!(await shortcut.isVisible())) await page.getByRole('button', { name: '第2页', exact: true }).click()
   await shortcut.click({ button: 'right' })
@@ -1858,13 +1868,13 @@ test('pins a custom shortcut from its context menu and restores it after reload'
   await page.reload()
   await expect(page.getByRole('navigation', { name: '常驻 Dock' }).getByRole('button', { name: '打开Dock Example' })).toBeVisible()
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const folderEditor = page.getByRole('dialog', { name: '新建文件夹' })
   await folderEditor.getByLabel('文件夹名称').fill('Dock 文件夹')
   await folderEditor.getByRole('checkbox', { name: /Dock Example/ }).check()
   await folderEditor.getByRole('button', { name: '保存文件夹' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
   const shortcutId = await page.evaluate(() => (JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]') as { id: string; title: string }[])
     .find((shortcut) => shortcut.title === 'Dock Example')?.id)
@@ -1878,12 +1888,13 @@ test('pins a custom shortcut from its context menu and restores it after reload'
 })
 
 test('drags a launcher into the dock and places it before the drop target', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'components')
   await page.getByLabel('固定天气到 Dock').check()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
 
   const dock = page.getByRole('navigation', { name: '常驻 Dock' })
   const target = dock.getByRole('button', { name: '打开天气' })
+  await openLaunchpad(page)
   const shortcut = page.locator('.shortcut-page[aria-hidden="false"] [data-item-id="jd"] .shortcut-open')
   await shortcut.dragTo(target)
 
@@ -1894,6 +1905,7 @@ test('drags a launcher into the dock and places it before the drop target', asyn
 
 test('dock icons omit labels and use a context menu for removal', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
+  await openLaunchpad(page)
   const shortcut = page.locator('.shortcut-cell[data-item-id="jd"]')
   if (!(await shortcut.isVisible())) await page.getByRole('button', { name: '第2页', exact: true }).click()
   await shortcut.click({ button: 'right' })
@@ -1903,7 +1915,7 @@ test('dock icons omit labels and use a context menu for removal', async ({ page 
   const item = dock.getByRole('button', { name: '打开京东商城' })
   await expect(item).toBeVisible()
   await expect(dock.locator('.home-dock-label, .home-dock-remove')).toHaveCount(0)
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'motion')
   const magnification = page.getByLabel('Dock 图标放大效果')
   await expect(magnification).toBeChecked()
   await magnification.uncheck()
@@ -1923,7 +1935,7 @@ test('dock icons omit labels and use a context menu for removal', async ({ page 
   await iconGap.focus()
   await iconGap.press('ArrowRight')
   await expect(iconGap).toHaveValue('4')
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await expect(dock).toHaveClass(/magnification-off/)
   await expect(dock).toHaveAttribute('style', /--dock-size-setting:\s*46px/)
   await expect(dock).toHaveAttribute('style', /--dock-gap-setting:\s*4px/)

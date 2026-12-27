@@ -7,7 +7,7 @@ import type { LauncherItem } from '../types'
 it('continues vertical scrolling after the initial touch movement without starting a drag', () => {
   const scope = effectScope()
   const home = document.createElement('main')
-  home.className = 'home home-scrollable'
+  home.className = 'launchpad-pages'
   const cell = document.createElement('article')
   home.append(cell)
   document.body.append(home)

@@ -1,3 +1,4 @@
+import { openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 test('selective migration preserves entries and creates a recovery point', async ({page}) => {
   await page.addInitScript(() => {
@@ -6,9 +7,9 @@ test('selective migration preserves entries and creates a recovery point', async
   await page.goto('/')
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.shortcuts.v1')??'[]').map((item:{id:string})=>item.id))).toEqual(['migration-local'])
   const backup = {format:'inftab-workspace',version:1,exportedAt:'',preferences:{engine:'baidu',mode:'html',wallpaper:'wallpapers/forest.webp',customWallpaper:'',shade:.24,iconSize:72,columns:6,showNames:true,iconRadius:22,themePalette:'sand'},shortcuts:[],folders:[],launcherOrder:[],todos:[],notes:[],activeNoteId:'',weatherCity:'上海'}
-  await page.locator('.home-actions').getByRole('button',{name:'打开设置',exact:true}).click()
-  const panel = page.getByRole('dialog',{name:'设置'})
-  await panel.getByRole('button',{name:'数据',exact:true}).click()
+  await openSystemSettings(page)
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await panel.getByRole('button',{name: '数据管理',exact:true}).click()
   await panel.getByRole('button',{name:'打开配置迁移'}).click()
   const migration = panel.locator('.config-migration')
   await migration.getByLabel('选择迁移备份').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))})
@@ -40,9 +41,9 @@ test('entry migration keeps explicit Dock auto-hide false after reload', async (
   })
   await page.goto('/')
   const backup = {format:'inftab-workspace',version:1,exportedAt:'',preferences:{engine:'baidu',mode:'html',wallpaper:'wallpapers/forest.webp',customWallpaper:'',shade:.24,iconSize:72,columns:9,showNames:true,iconRadius:22,themePalette:'sand',dockAutoHide:false},shortcuts:[{id:'migration-remote',title:'Remote entry',url:'https://remote.example/',color:'#abc',mark:'R'}],folders:[],launcherOrder:['migration-remote'],todos:[{id:'remote-todo',title:'Do not import',done:false}],notes:[{id:'remote-note',title:'Do not import',body:'Keep local',updatedAt:2}],activeNoteId:'',weatherCity:'上海'}
-  await page.locator('.home-actions').getByRole('button',{name:'打开设置',exact:true}).click()
-  const panel = page.getByRole('dialog',{name:'设置'})
-  await panel.getByRole('button',{name:'数据',exact:true}).click()
+  await openSystemSettings(page)
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await panel.getByRole('button',{name: '数据管理',exact:true}).click()
   await panel.getByRole('button',{name:'打开配置迁移'}).click()
   const migration = panel.locator('.config-migration')
   await migration.getByLabel('选择迁移备份').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))})

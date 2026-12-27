@@ -5,6 +5,7 @@ import WindowFrame from './WindowFrame.vue'
 import { Folder, Grid2X2, List, Search, ArrowUpRight, ChevronLeft, ChevronRight, Undo2, Redo2, FolderPlus } from '@lucide/vue'
 import type {LauncherItem} from '../types'
 import type {FinderClipboard} from './ownership'
+import { setDockDragData } from '../data/dockDrop'
 import { folderParents, folderDescendants } from '../data/folderTree'
 import type {HomeWorkspace} from '../data/homeWorkspaces'
 const props=defineProps<{items:LauncherItem[]; workspaces:HomeWorkspace[]; workspaceId:string; folderId?:string; dark?:boolean; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; hidden?:boolean; clipboard?:FinderClipboard; pasting?:boolean; browseWorkspaceId?:string; browseFolderId?:string; history:{undo:boolean;redo:boolean}}>()
@@ -41,6 +42,7 @@ const visible=computed(()=>{
  if(order.value==='type')matches.sort((a,b)=>Number(!!b.folder)-Number(!!a.folder)||a.title.localeCompare(b.title))
  return matches
 })
+function createFolder(){emit('create',currentSpace.value,currentFolder.value||undefined)}
 function location(){return {workspaceId:currentSpace.value,folderId:currentFolder.value}}
 function applyLocation(id:string,folderId=''){contextMenu.value=undefined;currentSpace.value=id;currentFolder.value=folderId;selected.value=[];anchor.value=undefined;focusId.value=undefined;search.value=''}
 function navigate(id:string,folderId=''){
@@ -66,8 +68,8 @@ function select(item:LauncherItem,event:MouseEvent){
 function startDrag(item:LauncherItem,event:DragEvent){
  if(!event.dataTransfer)return
  const ids=selected.value.includes(item.id)?selectedItems.value.map(i=>i.id):[item.id]
- if(!ids.every(id=>props.items.some(i=>i.id===id&&i.shortcut))){event.preventDefault();return}
- event.dataTransfer.setData('application/x-inftab-shortcuts',JSON.stringify(ids))
+ if(ids.every(id=>props.items.some(i=>i.id===id&&i.shortcut)))event.dataTransfer.setData('application/x-inftab-shortcuts',JSON.stringify(ids))
+ setDockDragData(event.dataTransfer,item.id)
  event.dataTransfer.effectAllowed='move'
 }
 function dragOver(id:string,event:DragEvent){
@@ -99,6 +101,7 @@ function copySelection(mode:'cut'|'copy'){
 function pasteSelection(){if(props.clipboard&&!props.pasting)emit('paste',currentSpace.value,currentFolder.value||null)}
 async function navigateKey(e:KeyboardEvent){
  const key=e.key
+ if(e.ctrlKey&&key==='ArrowUp')return
  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End',' '].includes(key))return
  const items=visible.value
  if(!items.length)return
@@ -168,9 +171,14 @@ function keys(e:KeyboardEvent){
  <WindowFrame kind="finder" :title="folder?.title??space?.name??'Finder'" description="Finder" label="Finder 入口管理" :geometry-key="'finder:'+workspaceId+':'+(folderId??'')" :active="active" :minimized="minimized" :maximized="maximized" :cascade="cascade" :layer="layer" :dark="dark" :hidden="hidden" @activate="emit('activate')" @close="emit('close')" @minimize="emit('minimize')" @maximize="emit('maximize')" @keydown="keys">
   <div ref="body" class="finder-body" @pointerdown.capture="!menuRoot?.contains($event.target as Node)&&closeMenu()">
    <aside><small>工作区</small><button v-for="w in workspaces" :key="w.id" :class="{active:currentSpace===w.id&&!currentFolder}" @click="navigate(w.id)"><Grid2X2 :size="16"/>{{w.name}}</button><small>文件夹</small><button v-for="f in roots" :key="f.id" :class="{active:currentFolder===f.id,'drop-target':dropTarget===f.id}" @dragover="dragOver(f.id,$event)" @dragleave="clearDrop" @drop="drop(f.id,$event)" @click="navigate(currentSpace,f.id)"><Folder :size="17"/>{{f.title}}</button></aside>
-   <main><nav aria-label="Finder 工具栏"><div class="finder-toolgroup"><button aria-label="撤销操作" title="撤销操作" :disabled="!history.undo" @click="emit('historyAction','undo')"><Undo2 :size="16"/></button><button aria-label="重做操作" title="重做操作" :disabled="!history.redo" @click="emit('historyAction','redo')"><Redo2 :size="16"/></button></div><div class="finder-toolgroup"><button aria-label="返回" title="返回" :disabled="!back.length" @click="traverse('back')"><ChevronLeft :size="18"/></button><button aria-label="前进" title="前进" :disabled="!forward.length" @click="traverse('forward')"><ChevronRight :size="18"/></button></div><button class="finder-create" aria-label="新建文件夹" title="新建文件夹" @click="emit('create',currentSpace,currentFolder||undefined)"><FolderPlus :size="18"/></button><div class="finder-toolgroup"><button :aria-pressed="!list" aria-label="图标视图" @click="list=false"><Grid2X2 :size="17"/></button><button :aria-pressed="list" aria-label="列表视图" @click="list=true"><List :size="17"/></button></div><SelectField v-model="order" aria-label="排序入口"><option value="default">默认顺序</option><option value="name">名称</option><option value="type">类型</option></SelectField><label><Search :size="15"/><input v-model="search" placeholder="搜索入口" aria-label="搜索 Finder"/></label></nav>
+   <main><nav aria-label="Finder 工具栏"><div class="finder-toolgroup"><button aria-label="撤销操作" data-title="撤销操作" :disabled="!history.undo" @click="emit('historyAction','undo')"><Undo2 :size="16"/></button><button aria-label="重做操作" data-title="重做操作" :disabled="!history.redo" @click="emit('historyAction','redo')"><Redo2 :size="16"/></button></div><div class="finder-toolgroup"><button aria-label="返回" data-title="返回" :disabled="!back.length" @click="traverse('back')"><ChevronLeft :size="18"/></button><button aria-label="前进" data-title="前进" :disabled="!forward.length" @click="traverse('forward')"><ChevronRight :size="18"/></button></div><button class="finder-create" aria-label="新建文件夹" data-title="新建文件夹" @click="createFolder"><FolderPlus :size="18"/></button><div class="finder-toolgroup"><button :aria-pressed="!list" aria-label="图标视图" data-title="图标视图" @click="list=false"><Grid2X2 :size="17"/></button><button :aria-pressed="list" aria-label="列表视图" data-title="列表视图" @click="list=true"><List :size="17"/></button></div><SelectField v-model="order" aria-label="排序入口"><option value="default">默认顺序</option><option value="name">名称</option><option value="type">类型</option></SelectField><label><Search :size="15"/><input v-model="search" placeholder="搜索入口" aria-label="搜索 Finder"/></label></nav>
     <div class="finder-breadcrumb" aria-label="当前位置"><button :aria-label="'路径：'+space?.name" @click="navigate(currentSpace)">{{space?.name}}</button><template v-for="crumb in breadcrumbs" :key="crumb.id"><ChevronRight :size="12" aria-hidden="true"/><button :aria-label="'路径：'+crumb.title" @click="navigate(currentSpace,crumb.id)">{{crumb.title}}</button></template></div>
-    <div v-if="list" class="finder-column-head" aria-hidden="true"><span>名称</span><span>种类</span></div><div ref="itemGrid" class="finder-items" :class="{list}" @contextmenu.self="showMenu($event)" @keydown="navigateKey"><button v-for="item in visible" :key="item.id" :data-finder-id="item.id" :tabindex="focusId===item.id?0:-1" @focus="focusId=item.id" :aria-pressed="selected.includes(item.id)" :draggable="!!item.shortcut" :class="{'drop-target':dropTarget===item.id}" @dragstart="startDrag(item,$event)" @dragend="clearDrop" @dragover="item.folder&&dragOver(item.id,$event)" @dragleave="clearDrop" @drop="item.folder&&drop(item.id,$event)" @click="select(item,$event)" @dblclick="open(item,$event)" @keydown.enter.stop.prevent="open(item)" @contextmenu="showMenu($event,item)" @keydown.shift.f10="showMenu($event,item)" @keydown.context-menu="showMenu($event,item)"><span v-if="item.folder" class="mac-folder-icon finder-folder-icon" aria-hidden="true"/><img v-else-if="item.icon" :src="item.icon" alt=""/><span v-else class="mark" :style="{background:item.color}">{{item.mark}}</span><span class="finder-name">{{item.title}}</span><span v-if="list" class="finder-type">{{item.folder?'文件夹':'快捷入口'}}</span></button><p v-if="!visible.length">没有入口</p></div>
+    <div v-if="list" class="finder-column-head" aria-hidden="true"><span>名称</span><span>种类</span></div><div ref="itemGrid" class="finder-items" :class="{list}" @contextmenu.self="showMenu($event)" @keydown="navigateKey"><button v-for="item in visible" :key="item.id" :data-finder-id="item.id" :tabindex="focusId===item.id?0:-1" @focus="focusId=item.id" :aria-pressed="selected.includes(item.id)" draggable="true" :class="{'drop-target':dropTarget===item.id}" @dragstart="startDrag(item,$event)" @dragend="clearDrop" @dragover="item.folder&&dragOver(item.id,$event)" @dragleave="clearDrop" @drop="item.folder&&drop(item.id,$event)" @click="select(item,$event)" @dblclick="open(item,$event)" @keydown.enter.stop.prevent="open(item)" @contextmenu="showMenu($event,item)" @keydown.shift.f10="showMenu($event,item)" @keydown.context-menu="showMenu($event,item)"><span v-if="item.folder" class="mac-folder-icon finder-folder-icon" aria-hidden="true"/><img v-else-if="item.icon" :src="item.icon" alt="" draggable="false"/><span v-else class="mark" :style="{background:item.color}">{{item.mark}}</span><span class="finder-name">{{item.title}}</span><span v-if="list" class="finder-type">{{item.folder?'文件夹':'快捷入口'}}</span></button>
+     <p v-if="!visible.length">
+      <span v-if="search.trim()">没有匹配的入口</span>
+      <button v-else type="button" tabindex="-1" @click="createFolder">目录为空，创建文件夹</button>
+     </p>
+    </div>
     <section v-if="inspector&&selectedItems.length===1" class="finder-inspector" aria-label="入口详情">
      <strong>{{selectedItems[0]?.title}}</strong><span>{{selectedItems[0]?.shortcut?.url??((selectedItems[0]?.folder?.shortcutIds.length??0)+' 个入口')}}</span>
     </section>
@@ -181,7 +189,7 @@ function keys(e:KeyboardEvent){
     <template v-if="selectedItems.length&&selectedItems.every(i=>i.shortcut)"><button role="menuitem" @click="menuAction(()=>copySelection('cut'))">剪切 <small>⌘ X</small></button><button role="menuitem" @click="menuAction(()=>copySelection('copy'))">复制 <small>⌘ C</small></button></template>
     <button role="menuitem" :disabled="!clipboard||pasting" @click="menuAction(pasteSelection)">粘贴 <small>⌘ V</small></button>
     <button role="menuitem" :disabled="!history.undo" @click="menuAction(()=>emit('historyAction','undo'))">撤销</button><button role="menuitem" :disabled="!history.redo" @click="menuAction(()=>emit('historyAction','redo'))">重做</button>
-    <button role="menuitem" @click="menuAction(()=>emit('create',currentSpace,currentFolder||undefined))">新建文件夹</button>
+    <button role="menuitem" @click="menuAction(createFolder)">新建文件夹</button>
     <button v-if="selectedItems.length===1" role="menuitem" class="danger" @click="menuAction(()=>emit('remove',selectedItems[0]!))">删除</button>
    </div>
   </div>
@@ -191,15 +199,16 @@ function keys(e:KeyboardEvent){
 .finder nav button[aria-pressed=true]{background:#589cff33;border-color:#589cff70}.finder button:focus-visible,.finder select:focus-visible,.finder input:focus-visible{outline:2px solid #599ffa;outline-offset:2px}
 .finder-inspector{display:flex;gap:8px;align-items:center;min-width:0;border-top:1px solid #8883;padding:8px 12px}.finder-inspector span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.7}.finder-body{position:relative;display:flex;flex:1;min-height:0}.finder aside{width:180px;flex-shrink:0;background:var(--mac-sidebar);border-right:1px solid var(--mac-line);padding:12px 9px;overflow:auto}.finder aside small{display:block;margin:12px 8px 5px;color:var(--mac-muted);font-size:11px;font-weight:600}.finder button{font:inherit;color:inherit;cursor:pointer}.finder aside button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:7px 9px;text-align:left;border-radius:6px}.finder aside button.active{background:var(--mac-selection-soft);color:var(--mac-ink);font-weight:500}.finder aside button:not(.active):hover{background:var(--mac-line)}
 .finder main{display:flex;flex:1;flex-direction:column;min-width:0}.finder nav,.finder footer{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--mac-line);flex-wrap:wrap;background:var(--mac-toolbar)}.finder nav button,.finder footer button{border:1px solid var(--mac-line);border-radius:5px;background:var(--mac-window);padding:5px 8px;display:inline-flex;align-items:center;gap:4px;color:inherit}.finder nav label{display:flex;align-items:center;gap:6px;margin-left:auto}.finder input{width:110px;border:1px solid var(--mac-line);border-radius:6px;padding:5px;background:var(--mac-window);color:inherit}
-.finder-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));align-content:start;gap:6px;overflow:auto;flex:1;padding:14px}.finder-items button{display:flex;flex-direction:column;align-items:center;gap:5px;background:none;border:0;border-radius:7px;padding:8px;min-width:0}.finder-items button[aria-pressed=true]{background:var(--mac-selection);color:white}.finder-items button span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finder-items img,.mark{width:40px;height:40px;object-fit:contain;border-radius:8px}.mark{display:grid;place-items:center;color:white}.finder-items.list{display:flex;flex-direction:column;gap:2px;padding:6px 8px}.finder-items.list button{flex-direction:row;gap:9px;min-height:29px;padding:4px 8px;border-radius:4px;font-size:12px}.finder-items.list img,.finder-items.list .mark{width:24px;height:24px;border-radius:5px;font-size:12px}.finder-folder-icon{--folder-size:44px}.finder-items.list .finder-folder-icon{--folder-size:24px}.finder-type{margin-left:auto;opacity:.65;font-size:12px}.finder-items.list button:nth-child(2n){background:var(--mac-toolbar)}.finder-items.list button[aria-pressed=true]{background:var(--mac-selection);color:white}.finder footer{border-top:1px solid #8883;border-bottom:0;font-size:12px}.finder footer>span{margin-right:auto}.finder-restore{position:fixed;z-index:16;bottom:85px;left:24px;padding:9px 16px;border-radius:10px;background:#333c;color:white;border:1px solid #fff4}
- .finder{pointer-events:auto}.finder .drop-target{outline:2px solid #589cff;outline-offset:-2px;background:#589cff28}.finder nav button:disabled{opacity:.4;cursor:default}.finder nav select{max-width:110px}.finder-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finder-items button span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finder-items button .finder-folder-icon{overflow:visible;flex:none}.finder-items button:not([aria-pressed=true]):hover{background:var(--mac-selection-soft)}
-@media(max-width:600px){.finder aside{width:90px}.finder nav label{margin-left:0}.finder nav{padding:6px;gap:4px}.finder-items{padding:8px;grid-template-columns:repeat(auto-fill,minmax(76px,1fr))}}
+.finder-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));align-content:start;gap:6px;overflow:auto;flex:1;padding:14px}.finder-items button{display:flex;flex-direction:column;align-items:center;gap:5px;background:none;border:0;border-radius:7px;padding:8px;min-width:0}.finder-items button[aria-pressed=true]{background:var(--mac-selection);color:white}.finder-items button span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finder-items img,.mark{width:40px;height:40px;object-fit:contain;border-radius:8px}.mark{display:grid;place-items:center;color:white}.finder-items.list{display:flex;flex-direction:column;gap:2px;padding:6px 8px}.finder-items.list button{flex-direction:row;gap:9px;min-height:29px;padding:4px 8px;border-radius:4px;font-size:12px}.finder-items.list img,.finder-items.list .mark{width:24px;height:24px;border-radius:5px;font-size:12px}.finder-folder-icon{--folder-size:44px}.finder-items.list .finder-folder-icon{--folder-size:24px}.finder-type{margin-left:auto;opacity:.65;font-size:12px}.finder-items.list button:nth-child(2n){background:var(--mac-toolbar)}.finder-items.list button[aria-pressed=true]{background:var(--mac-selection);color:white}.finder footer{border-top:1px solid #8883;border-bottom:0;font-size:12px}.finder footer>span{margin-right:auto}
+ .finder{pointer-events:auto}.finder .drop-target{outline:2px solid #589cff;outline-offset:-2px;background:#589cff28}.finder nav button:disabled{opacity:.4;cursor:default}.finder nav select{max-width:110px}.finder-items button span{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.finder-items button .finder-folder-icon{overflow:visible;flex:none}.finder-items button:not([aria-pressed=true]):hover{background:var(--mac-selection-soft)}
 @media(prefers-reduced-motion:no-preference){.finder{animation:finder-in .16s ease-out}@keyframes finder-in{from{opacity:0}to{opacity:1}}}
-.finder-breadcrumb{display:flex;gap:5px;align-items:center;padding:5px 10px;overflow:auto;border-bottom:1px solid #8882}.finder-breadcrumb button{border:0;background:none;color:inherit;white-space:nowrap;padding:3px 5px;border-radius:4px}.finder-breadcrumb button:hover{background:#589cff33}.finder-context{position:absolute;z-index:4;width:174px;max-width:calc(100% - 8px);max-height:calc(100% - 8px);overflow:auto;padding:5px;box-sizing:border-box;background:var(--ui-surface);color:var(--ui-text);border:1px solid var(--ui-border);border-radius:9px;box-shadow:0 12px 32px #0005}.finder-context button{display:flex;align-items:center;justify-content:space-between;width:100%;padding:6px 8px;border:0;background:none;border-radius:5px;text-align:left}.finder-context button:not(:disabled):hover,.finder-context button:focus-visible{background:var(--mac-selection);color:white}.finder-context button:disabled{opacity:.4;cursor:default}.finder-context small{font-size:10px;opacity:.65}.finder-context .danger{color:var(--ui-danger)}
+.finder-breadcrumb{display:flex;gap:5px;align-items:center;padding:5px 10px;overflow:auto;border-bottom:1px solid #8882}.finder-breadcrumb button{border:0;background:none;color:inherit;white-space:nowrap;padding:3px 5px;border-radius:4px}.finder-breadcrumb button:hover{background:#589cff33}.finder-context{position:absolute;z-index:4;width:174px;max-width:calc(100% - 8px);max-height:calc(100% - 8px);overflow:auto;padding:5px;box-sizing:border-box;background:color-mix(in srgb,var(--mac-menu) 92%,transparent);color:var(--mac-ink);border:1px solid var(--mac-line);border-radius:var(--mac-radius-menu);box-shadow:var(--mac-menu-shadow),inset 0 1px 0 var(--mac-menu-edge);backdrop-filter:saturate(170%) blur(24px)}.finder-context button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:29px;padding:6px 9px;border:0;background:none;border-radius:var(--mac-radius-menu-item);text-align:left}.finder-context button:not(:disabled):hover,.finder-context button:focus-visible{background:var(--mac-selection);color:var(--mac-selection-ink)}.finder-context button:disabled{opacity:.4;cursor:default}.finder-context small{font-size:10px;opacity:.65}.finder-context .danger{color:var(--ui-danger)}
 
 .finder nav{gap:8px;padding:8px 10px;background:var(--mac-toolbar)}
-.finder-toolgroup{display:inline-flex;align-items:center;border:1px solid var(--mac-line);border-radius:6px;flex:none;overflow:hidden;background:var(--mac-window)}
+.finder-toolgroup{display:inline-flex;align-items:center;border:1px solid var(--mac-line);border-radius:6px;flex:none;background:var(--mac-window)}
 .finder nav .finder-toolgroup button{border:0;border-radius:0;padding:5px 7px;height:28px;background:transparent}
+.finder nav .finder-toolgroup button:first-child{border-radius:5px 0 0 5px}
+.finder nav .finder-toolgroup button:last-child{border-radius:0 5px 5px 0}
 .finder nav .finder-toolgroup button+button{border-left:1px solid var(--mac-line)}
 .finder nav .finder-toolgroup button[aria-pressed=true]{background:var(--mac-selection-soft);color:var(--mac-ink)}
 .finder nav .finder-toolgroup button:focus-visible{outline-offset:-2px}
@@ -215,7 +224,41 @@ function keys(e:KeyboardEvent){
 .finder-column-head{display:flex;justify-content:space-between;padding:6px 16px;background:var(--mac-window);border-bottom:1px solid var(--mac-line);color:var(--mac-muted);font-size:11px;font-weight:600}
 .finder-items.list .finder-name{flex:1;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .finder-items.list .finder-type{flex:0 0 64px;text-align:right}
+.finder-items>p{grid-column:1/-1;text-align:center;font-size:13px;color:var(--mac-muted)}
+.finder .finder-items>p button{margin:auto;min-height:44px;padding:8px 14px;justify-content:center;color:var(--mac-ink);background:var(--mac-selection-soft);cursor:pointer}
+.finder .finder-items>p button:hover{color:var(--mac-selection-ink);background:var(--mac-selection)}
 .finder aside button svg{color:#3683cf;flex:none}.finder aside button.active svg{color:var(--mac-selection)}
 .finder footer{background:var(--mac-toolbar)}
-@media(max-width:600px){.finder nav{gap:4px;padding:5px}.finder nav .finder-toolgroup button{padding:4px 5px}.finder-column-head{padding-inline:9px}.finder-items.list .finder-type{flex-basis:48px;font-size:10px}}
+/* Keep the working area scrollable even with a selection and the keyboard open. */
+.compact .finder aside { width: 136px; padding: 4px; }
+.compact .finder aside button { min-height: 40px; overflow-wrap: anywhere; }
+.compact .finder main { min-height: 0; }
+.compact .finder :is(nav,footer,.finder-breadcrumb,.finder-inspector) {
+ flex: none; flex-wrap: nowrap; gap: 5px; padding: 4px 8px;
+ overflow: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+}
+.compact .finder :is(nav,footer) > * { flex: none; white-space: nowrap; }
+.compact .finder :is(nav,footer) button, .compact .finder-items.list button { min-height: 38px; }
+.compact .finder nav .finder-create { width: 38px; }
+.compact .finder :is(nav,footer) .select-field { --select-height: 38px; }
+.compact .finder nav label input { width: 118px; font-size: 16px; }
+.compact .finder-inspector strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact .finder-items { padding: 8px; grid-template-columns: repeat(auto-fill,minmax(80px,1fr)); }
+@media (max-width: 780px) {
+ .finder-body { flex-direction: column; }
+ .compact .finder aside {
+  width: 100%; display: flex; align-items: center; gap: 4px; border: 0;
+  border-bottom: 1px solid var(--mac-line); scrollbar-width: thin;
+ }
+ .finder aside small { margin: 0 4px; }
+ .finder aside :is(small,button) { width: auto; flex: none; white-space: nowrap; }
+}
+@media (max-height: 480px) {
+ .compact .finder-body { flex-direction: row; }
+ .compact .finder aside { display: block; width: min(22vw, 138px); }
+ .compact .finder aside button { width: 100%; white-space: normal; }
+ .compact .finder-column-head { display: none; }
+ .compact .finder main { overflow-y: auto; }
+ .compact .finder-items { min-height: 92px; }
+}
 </style>

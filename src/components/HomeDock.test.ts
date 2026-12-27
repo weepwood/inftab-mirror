@@ -36,7 +36,7 @@ describe('HomeDock touch gestures', () => {
     beginTouchGesture()
     window.dispatchEvent(pointerEvent('pointercancel', { pointerId: 1 }))
 
-    await wrapper.get('.home-dock-item').trigger('click')
+    await wrapper.get('[data-dock-item-id="weather"]').trigger('click')
 
     expect(wrapper.emitted('open')).toHaveLength(1)
   })
@@ -48,7 +48,7 @@ describe('HomeDock touch gestures', () => {
     window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1 }))
     await Promise.resolve()
 
-    wrapper.get('.home-dock-item').element.dispatchEvent(touchClick(1))
+    wrapper.get('[data-dock-item-id="weather"]').element.dispatchEvent(touchClick(1))
 
     expect(wrapper.emitted('open')).toBeUndefined()
   })
@@ -65,7 +65,7 @@ describe('HomeDock touch gestures', () => {
       pointerId: 2, pointerType: 'touch', button: 0, clientX: 100, clientY: 100,
     }))
     window.dispatchEvent(pointerEvent('pointerup', { pointerId: 2 }))
-    wrapper.get('.home-dock-item').element.dispatchEvent(touchClick(2))
+    wrapper.get('[data-dock-item-id="weather"]').element.dispatchEvent(touchClick(2))
 
     expect(wrapper.emitted('open')).toHaveLength(1)
   })
@@ -89,10 +89,10 @@ describe('HomeDock context menu', () => {
   it('hides dock labels while keeping accessible names and tooltips', () => {
     wrapper = mount(HomeDock, { props: { items: [item] } })
 
-    const button = wrapper.get('.home-dock-item')
+    const button = wrapper.get('[data-dock-item-id="weather"]')
     expect(wrapper.find('.home-dock-label').exists()).toBe(false)
     expect(button.attributes('aria-label')).toBe('打开天气')
-    expect(wrapper.get('.home-dock-entry').attributes('data-title')).toBe('天气')
+    expect(wrapper.get('.home-dock-entry:has([data-dock-item-id="weather"])').attributes('data-title')).toBe('天气')
     expect(button.attributes('title')).toBeUndefined()
     expect(wrapper.find('.home-dock-remove').exists()).toBe(false)
     expect(wrapper.get('.home-dock').classes()).toContain('magnification-off')
@@ -114,12 +114,12 @@ describe('HomeDock context menu', () => {
   it('removes an item from its right-click menu', async () => {
     wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [item] } })
 
-    await wrapper.get('.home-dock-item').trigger('contextmenu')
+    await wrapper.get('[data-dock-item-id="weather"]').trigger('contextmenu')
     const menu = document.body.querySelector('.dock-context-menu')
     expect(menu).not.toBeNull()
     expect(menu?.getAttribute('role')).toBe('menu')
     expect(menu?.textContent).toContain('从 Dock 移除')
-    menu?.querySelector('button')?.click()
+    menu?.querySelector<HTMLButtonElement>('.danger')?.click()
     await nextTick()
 
     expect(wrapper.emitted('remove')).toEqual([['weather']])
@@ -128,7 +128,7 @@ describe('HomeDock context menu', () => {
 
   it('applies the dark theme to its teleported context menu', async () => {
     wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [item], darkTheme: true } })
-    await wrapper.get('.home-dock-item').trigger('contextmenu')
+    await wrapper.get('[data-dock-item-id="weather"]').trigger('contextmenu')
 
     expect(document.body.querySelector('.dock-context-theme.theme-dark .dock-context-menu')).not.toBeNull()
   })
@@ -210,7 +210,7 @@ it('retains the visible position and velocity across interrupted spring reorderi
   const advance = () => { now += 16; const cb = frames.current; frames.current = undefined; cb?.(now) }
   const track = wrapper.get('.home-dock-track').element as HTMLElement
   vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({ left: 0 } as DOMRect)
-  const slots = wrapper.findAll('.home-dock-entry').map(entry => entry.element as HTMLElement)
+  const slots = wrapper.findAll('.home-dock-entry:has([data-dock-item-id])').map(entry => entry.element as HTMLElement)
   const offset = (el: HTMLElement) => Array.from(track.children).indexOf(el) * 50
   const translation = (el: HTMLElement) => Number(el.style.transform.match(/translateX\(([^p]+)px\)/)?.[1] ?? 0)
   slots.forEach(el => {
@@ -240,15 +240,40 @@ it('retains the visible position and velocity across interrupted spring reorderi
 it('uses layout geometry instead of a transformed slot for drag insertion', async () => {
   wrapper = mount(HomeDock, { props: { items: [item, { ...item, id: 'mail', title: '邮件' }] } })
   const track = wrapper.get('.home-dock-track').element as HTMLElement
-  const target = wrapper.findAll('.home-dock-entry')[1]!.element as HTMLElement
+  const target = wrapper.findAll('.home-dock-entry:has([data-dock-item-id])')[1]!.element as HTMLElement
   Object.defineProperties(target, { offsetParent: { value: track }, offsetLeft: { value: 50 }, offsetWidth: { value: 48 } })
   vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({ left: 100 } as DOMRect)
   vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ left: 200, width: 48 } as DOMRect)
   await wrapper.get('[data-dock-item-id="weather"]').trigger('dragstart')
-  await wrapper.findAll('.home-dock-entry')[1]!.trigger('dragover', { clientX: 180 })
+  await wrapper.findAll('.home-dock-entry:has([data-dock-item-id])')[1]!.trigger('dragover', { clientX: 180 })
   expect(target.classList.contains('dock-drop-after')).toBe(true)
-  await wrapper.findAll('.home-dock-entry')[1]!.trigger('drop', { clientX: 180 })
+  await wrapper.findAll('.home-dock-entry:has([data-dock-item-id])')[1]!.trigger('drop', { clientX: 180 })
   expect(wrapper.emitted('reorder')).toEqual([['weather', 'mail', true]])
+})
+
+it('previews empty, first, middle and trailing slots without reading the protected drag payload', async () => {
+  const dataTransfer = {types:['application/x-inftab-dock'], getData:vi.fn(()=>'notes')}
+  wrapper = mount(HomeDock, { props: { items: [] } })
+  const track = wrapper.get('.home-dock-track')
+  await track.trigger('dragover',{dataTransfer})
+  expect(wrapper.get('.dock-drop-after [data-system]').attributes('data-system')).toBe('launchpad')
+  await track.trigger('dragleave')
+  expect(wrapper.find('.dock-drop-after').exists()).toBe(false)
+  await wrapper.setProps({items:[item, {...item,id:'mail',title:'邮件'}]})
+  const first = wrapper.get('.home-dock-entry:has([data-dock-item-id="weather"])')
+  vi.spyOn(first.element,'getBoundingClientRect').mockReturnValue(new DOMRect(100,0,40,40))
+  await first.trigger('dragover',{dataTransfer,clientX:105})
+  expect(first.classes()).toContain('dock-drop-before')
+  await first.trigger('dragleave',{relatedTarget:track.element})
+  expect(first.classes()).toContain('dock-drop-before')
+  await first.trigger('dragover',{dataTransfer,clientX:135})
+  expect(first.classes()).toContain('dock-drop-after')
+  await track.trigger('dragover',{dataTransfer})
+  expect(wrapper.get('.dock-drop-after [data-dock-item-id]').attributes('data-dock-item-id')).toBe('mail')
+  expect(dataTransfer.getData).not.toHaveBeenCalled()
+  await track.trigger('drop',{dataTransfer})
+  expect(wrapper.emitted('reorder')).toEqual([['notes',undefined,false]])
+  expect(wrapper.find('.dock-drop-after,.dock-drop-before,.dock-dragging').exists()).toBe(false)
 })
 
 it('moves a dock drag to the blank end and announces a self-drop without changing order', async () => {
@@ -272,9 +297,29 @@ it('moves a dock drag to the blank end and announces a self-drop without changin
 
   await wrapper.get('[data-dock-item-id="weather"]').trigger('dragstart')
   await wrapper.get('[data-dock-item-id="weather"]').trigger('dragover')
-  await wrapper.get('.home-dock-entry').trigger('drop')
+  await wrapper.get('.home-dock-entry:has([data-dock-item-id="weather"])').trigger('drop')
   expect(dockIds).toEqual(['mail', 'weather'])
   expect(wrapper.get('[role="status"]').text()).toBe('已保持天气在 Dock 中的原顺序。')
+})
+
+it('accepts the shared native drag payload from Finder or the desktop and uses the same result text', async () => {
+  let dockIds = ['mail']
+  const dataTransfer = { getData: (type: string) => type === 'application/x-inftab-dock' ? 'weather' : '' }
+  wrapper = mount(HomeDock, {
+    props: {
+      items: [item, { ...item, id: 'mail', title: '邮件' }],
+      dockDrop: (sourceId, targetId, after) => {
+        const result = applyDockDrop(dockIds, sourceId, targetId, after)
+        dockIds = result.dockItemIds
+        return result
+      },
+    },
+  })
+  const track = wrapper.get('.home-dock-track')
+  await track.trigger('dragover', { dataTransfer })
+  await track.trigger('drop', { dataTransfer })
+  expect(dockIds).toEqual(['mail', 'weather'])
+  expect(wrapper.get('[role="status"]').text()).toBe('已将天气固定到 Dock。')
 })
 
 it('restores focus lost during a keyed move even with reduced motion', async () => {
@@ -287,6 +332,31 @@ it('restores focus lost during a keyed move even with reduced motion', async () 
   await pending
   await nextTick()
   expect(document.activeElement).toBe(button)
-  expect(wrapper.findAll('.home-dock-entry').every(entry => !(entry.element as HTMLElement).style.transform)).toBe(true)
+  expect(wrapper.findAll('.home-dock-entry:has([data-dock-item-id])').every(entry => !(entry.element as HTMLElement).style.transform)).toBe(true)
   vi.unstubAllGlobals()
+})
+
+it('toggles Launchpad on a Dock swipe and suppresses the synthesized tap', async () => {
+  wrapper = mount(HomeDock, { props: { items: [] } })
+  const dock = wrapper.get('.home-dock')
+  dock.element.dispatchEvent(pointerEvent('pointerdown', { pointerId:1, pointerType:'touch', button:0, clientX:30, clientY:145 }))
+  window.dispatchEvent(pointerEvent('pointermove', { pointerId:1, clientX:33, clientY:80 }))
+  window.dispatchEvent(pointerEvent('pointerup', { pointerId:1 }))
+  wrapper.get('[data-system="launchpad"]').element.dispatchEvent(touchClick(1))
+  expect(wrapper.emitted('run')).toEqual([['launchpad']])
+  expect(wrapper.emitted('open')).toBeUndefined()
+})
+
+it('keeps both system entries outside the 24-pin list, with their own context actions', async () => {
+  const items = Array.from({length:24}, (_, i) => ({...item, id: i ? String(i) : 'finder'}))
+  wrapper = mount(HomeDock, { attachTo: document.body, props: {items} })
+  expect(wrapper.findAll('[data-dock-item-id]')).toHaveLength(24)
+  expect(wrapper.findAll('[data-system]')).toHaveLength(2)
+  expect(wrapper.findAll('.dock-divider')).toHaveLength(1)
+  await wrapper.get('[data-system="desktop:finder"]').trigger('contextmenu')
+  const menu = document.querySelector('.dock-context-menu')!
+  expect(menu.querySelector('.danger')).toBeNull()
+  menu.querySelector('button')!.click()
+  expect(wrapper.emitted('run')).toEqual([['desktop:finder']])
+  expect(wrapper.emitted('remove')).toBeUndefined()
 })

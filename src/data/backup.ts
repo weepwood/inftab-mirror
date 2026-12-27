@@ -275,12 +275,12 @@ export function parseWorkspaceBackup(value: unknown): WorkspaceBackup {
     throw new Error('备份中的翻页效果无法识别。')
   }
 
-  const validDockIds = new Set([
-    ...launcherItems.filter((launcher) => launcher.action && launcher.id !== 'settings').map((launcher) => launcher.id),
+  const allowedWorkspaceItemIds = new Set([
+    ...launcherItems.map((launcher) => launcher.id),
     ...shortcuts.map((shortcut) => shortcut.id),
     ...folders.map((folder) => folder.id),
   ])
-  if (Array.isArray(rawPreferences.dockItemIds) && rawPreferences.dockItemIds.some((id) => !validDockIds.has(String(id)))) {
+  if (Array.isArray(rawPreferences.dockItemIds) && rawPreferences.dockItemIds.some((id) => !allowedWorkspaceItemIds.has(String(id)))) {
     throw new Error('备份包含无法识别的 Dock 入口。')
   }
   const preferences = sanitizePreferences(rawPreferences)
@@ -288,11 +288,6 @@ export function parseWorkspaceBackup(value: unknown): WorkspaceBackup {
   if (value.activeHomeWorkspaceId !== undefined && typeof value.activeHomeWorkspaceId !== 'string') {
     throw new Error('备份中的当前工作区无效。')
   }
-  const allowedWorkspaceItemIds = new Set([
-    ...launcherItems.map((launcher) => launcher.id),
-    ...shortcuts.map((shortcut) => shortcut.id),
-    ...folders.map((folder) => folder.id),
-  ])
   const homeWorkspaces = sanitizeHomeWorkspaces(
     value.homeWorkspaces ?? [defaultHomeWorkspace([...rawLauncherOrder, ...shortcuts.map((shortcut) => shortcut.id), ...folders.map((folder) => folder.id)])],
     rawLauncherOrder,

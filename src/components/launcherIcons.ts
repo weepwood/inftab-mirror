@@ -1,7 +1,8 @@
-import type { Component } from 'vue'
+import { h, type Component } from 'vue'
+import type { LauncherAction, LauncherItem } from '../types'
 import { Bookmark, CalendarDays, CalendarCheck, Calculator, CloudSun, History, Image, ListTodo, PartyPopper, Settings, StickyNote, Timer } from '@lucide/vue'
 
-// Shared by the launcher grid and Dock so built-in tools keep a consistent identity.
+// Shared by the desktop, Launchpad, Dock and Spotlight so built-in tools keep a consistent identity.
 export const launcherIcons: Record<string, Component> = {
   bookmarks: Bookmark,
   history: History,
@@ -9,12 +10,20 @@ export const launcherIcons: Record<string, Component> = {
   calculator: Calculator,
   weather: CloudSun,
   countdowns: PartyPopper,
-  habits: ListTodo,
+  habits: CalendarCheck,
   todos: ListTodo,
   'focus-timer': Timer,
   notes: StickyNote,
   settings: Settings,
   wallpaper: Image,
+} satisfies Record<LauncherAction, Component>
+
+export function BuiltinIcon({ item, size }: { item: LauncherItem; size: number }) {
+  const icon = h(launcherIcons[item.action!]!, { size, strokeWidth: 1.8 })
+  const count = item.badge
+  return count ? [icon, h('span', { class: 'shortcut-badge', 'aria-hidden': true }, count > 99 ? '99+' : count)] : icon
 }
 
-export const desktopHabitIcon = CalendarCheck
+export function launcherLabel({ title, badge }: LauncherItem) {
+  return badge ? `${title}，${badge} 项未完成` : title
+}
