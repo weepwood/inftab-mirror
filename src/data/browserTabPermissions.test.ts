@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hasMostVisitedSitesPermission, requestBrowserTabsPermission, requestMostVisitedSitesPermission, subscribeToMostVisitedSitesPermissionChanges } from './browserTabPermissions'
+import { hasBrowserTabsPermission, hasMostVisitedSitesPermission, requestBrowserTabsPermission, requestMostVisitedSitesPermission, subscribeToBrowserTabsPermissionRevocations, subscribeToMostVisitedSitesPermissionChanges } from './browserTabPermissions'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,6 +41,14 @@ describe('browser tabs permission', () => {
     expect(contains).toHaveBeenCalledOnce()
   })
 
+  it('checks tabs access without requesting it', async () => {
+    const contains = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('chrome', { runtime: { id: 'extension-id' }, permissions: { contains } })
+
+    await expect(hasBrowserTabsPermission()).resolves.toBe(true)
+    expect(contains).toHaveBeenCalledWith({ permissions: ['tabs'] })
+  })
+
   it('notifies topSites permission changes and ignores unrelated grants', () => {
     const createEvent = () => {
       const listeners = new Set<(details: unknown) => void>()
@@ -65,5 +73,30 @@ describe('browser tabs permission', () => {
     onAdded.fire({ permissions: ['topSites'] })
     onRemoved.fire({ permissions: ['topSites'] })
     expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it('notifies only for tabs revocations and unregisters the listener', () => {
+    const createEvent = () => {
+      const listeners = new Set<(details: unknown) => void>()
+      return {
+        addListener: (listener: (details: unknown) => void) => listeners.add(listener),
+        removeListener: (listener: (details: unknown) => void) => listeners.delete(listener),
+        fire: (details: unknown) => listeners.forEach((notify) => notify(details)),
+      }
+    }
+    const onAdded = createEvent()
+    const onRemoved = createEvent()
+    const listener = vi.fn()
+    vi.stubGlobal('chrome', { runtime: { id: 'extension-id' }, permissions: { onAdded, onRemoved } })
+    const stop = subscribeToBrowserTabsPermissionRevocations(listener)
+
+    onAdded.fire({ permissions: ['tabs'] })
+    onRemoved.fire({ permissions: ['topSites'] })
+    expect(listener).not.toHaveBeenCalled()
+    onRemoved.fire({ permissions: ['tabs'] })
+    expect(listener).toHaveBeenCalledOnce()
+    stop()
+    onRemoved.fire({ permissions: ['tabs'] })
+    expect(listener).toHaveBeenCalledOnce()
   })
 })

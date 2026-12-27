@@ -6,8 +6,9 @@ import { closeMenuOnFocusout, navigateMenu } from './menuNavigation'
 import type { LauncherItem } from '../types'
 import { launcherPanelRoutes, shortcutPanelRoutes } from '../plugins/routes'
 import type { PanelId } from '../plugins/ids'
+import { applyDockDrop, describeDockDrop, type DockDropHandler } from '../data/dockDrop'
 
-const props = withDefaults(defineProps<{ items: LauncherItem[]; magnificationEnabled?: boolean; iconSize?: number; iconGap?: number; darkTheme?: boolean; autoHide?: boolean; runningPanels?: PanelId[]; desktop?: boolean; blocked?:boolean }>(), {
+const props = withDefaults(defineProps<{ items: LauncherItem[]; magnificationEnabled?: boolean; iconSize?: number; iconGap?: number; darkTheme?: boolean; autoHide?: boolean; runningPanels?: PanelId[]; desktop?: boolean; blocked?:boolean; dockDrop?: DockDropHandler }>(), {
   magnificationEnabled: false,
   iconSize: 44,
   iconGap: 2,
@@ -60,6 +61,7 @@ function advanceSpring(s: Spring, dt: number, rate: number, epsilon: number) {
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const dragId = ref<string>()
 const dropTarget = ref<{ id: string; after: boolean }>()
+const moveAnnouncement = ref('')
 const failedIcons = ref<Record<string, string>>({})
 // FLIP: capture the visible pre-reorder position, then invert the keyed move.
 // Animate only the entry wrapper, not the magnified inner icon.
@@ -126,19 +128,37 @@ function startDrag(event: DragEvent, id: string) {
   if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id) }
 }
 function previewDrop(event: DragEvent, id: string) {
-  if (!dragId.value || dragId.value === id) { dropTarget.value = undefined; return }
+  if (!dragId.value) return
   event.preventDefault()
+  if (dragId.value === id) { dropTarget.value = undefined; return }
   const bounds = slotBounds(event.currentTarget as HTMLElement)
   dropTarget.value = { id, after: event.clientX > bounds.left + bounds.width / 2 }
 }
 function endDrag() { dragId.value = undefined; dropTarget.value = undefined }
+function completeDrop(sourceId: string, targetId?: string, after = false) {
+  const source = props.items.find(item => item.id === sourceId)
+  const result = props.dockDrop
+    ? props.dockDrop(sourceId, targetId, after)
+    : applyDockDrop(props.items.map(item => item.id), sourceId, targetId, after)
+  if (!props.dockDrop && result.status !== 'capacity' && result.status !== 'unchanged') emit('reorder', sourceId, targetId, after)
+  moveAnnouncement.value = describeDockDrop(source?.title ?? '入口', result)
+}
 function dropItem(event: DragEvent, targetId: string) {
   if (!dragId.value) return
   event.preventDefault()
-  if (dragId.value !== targetId) {
-    const bounds = slotBounds(event.currentTarget as HTMLElement)
-    emit('reorder', dragId.value, targetId, event.clientX > bounds.left + bounds.width / 2)
-  }
+  const bounds = slotBounds(event.currentTarget as HTMLElement)
+  completeDrop(dragId.value, targetId, event.clientX > bounds.left + bounds.width / 2)
+  endDrag()
+}
+function previewBlankDrop(event: DragEvent) {
+  if (!dragId.value) return
+  event.preventDefault()
+  dropTarget.value = undefined
+}
+function dropBlank(event: DragEvent) {
+  if (!dragId.value) return
+  event.preventDefault()
+  completeDrop(dragId.value)
   endDrag()
 }
 
@@ -338,7 +358,7 @@ function handleItemKeydown(event: KeyboardEvent, item: LauncherItem) {
     event.stopPropagation()
     const after = event.key === 'ArrowRight'
     const target = props.items[props.items.findIndex(candidate => candidate.id === item.id) + (after ? 1 : -1)]
-    if (target) emit('reorder', item.id, target.id, after)
+    if (target) completeDrop(item.id, target.id, after)
     return
   }
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
@@ -377,7 +397,8 @@ onBeforeUnmount(() => {
 
 <template>
   <nav v-if="items.length" ref="dock" :inert="(props.blocked)||undefined" class="home-dock" :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': Boolean(dragId) }" :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }" aria-label="常驻 Dock" @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick">
-    <div class="home-dock-track" @scroll.passive="clearDockMagnification">
+    <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
+    <div class="home-dock-track" @scroll.passive="clearDockMagnification" @dragover.self="previewBlankDrop" @drop.self="dropBlank">
       <div v-for="(item,index) in items" :key="item.id" class="home-dock-entry" :data-title="item.title" :class="{ 'dock-divider': props.desktop && index>0 && !item.action && !!items[index-1]?.action, 'dock-drag-source': dragId === item.id, 'dock-drop-before': dropTarget?.id === item.id && !dropTarget.after, 'dock-drop-after': dropTarget?.id === item.id && dropTarget.after }" @dragover="previewDrop($event, item.id)" @drop="dropItem($event, item.id)">
         <button
           type="button"

@@ -33,6 +33,17 @@ describe('useLocalWorkspace default shortcut migration', () => {
     expect(workspace.shortcuts.value.find((item) => item.id === 'jd')?.icon).toBe('data:image/png;base64,custom')
   })
 
+  it('does not write shortcuts when no legacy value needs migration', () => {
+    localStorage.setItem('inftab.shortcuts.v1', JSON.stringify([
+      { id: 'jd', title: '自定义京东', url: 'https://shop.example/', color: '#abc', mark: 'J', icon: 'custom.png' },
+    ]))
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    scope = effectScope()
+    scope.run(() => useLocalWorkspace())
+
+    expect(setItem.mock.calls.some(([key]) => key === 'inftab.shortcuts.v1')).toBe(false)
+  })
+
   it('clears migration-only shortcut references when another tab clears local storage', async () => {
     localStorage.setItem('inftab.shortcuts.v1', JSON.stringify([
       { id: 'legacy-custom-link', title: 'Legacy link', url: 'https://example.com/', color: '#abc', mark: 'L' },
@@ -47,6 +58,122 @@ describe('useLocalWorkspace default shortcut migration', () => {
 
     expect(workspace.homeWorkspaces.value[0]?.itemIds).not.toContain('legacy-custom-link')
     expect(workspace.homeWorkspaces.value[0]?.id).toBe('default')
+  })
+
+  it('does not rewrite corrupt shortcuts or clean valid associations on startup', async () => {
+    vi.useFakeTimers()
+    const shortcutsKey = 'inftab.shortcuts.v1'
+    const foldersKey = 'inftab.folders.v1'
+    const orderKey = 'inftab.launcher-order.v1'
+    const preferencesKey = 'inftab.preferences.v1'
+    const corruptShortcuts = '{broken-shortcuts'
+    const folder = { id: 'recovery-folder', title: '保留文件夹', shortcutIds: ['recovery-shortcut'], color: '#369', mark: 'R' }
+    const folderValue = JSON.stringify([folder])
+    const orderValue = JSON.stringify(['recovery-shortcut'])
+    const preferencesValue = JSON.stringify({ dockItemIds: ['recovery-shortcut'] })
+    localStorage.setItem(shortcutsKey, corruptShortcuts)
+    localStorage.setItem(foldersKey, folderValue)
+    localStorage.setItem(orderKey, orderValue)
+    localStorage.setItem(preferencesKey, preferencesValue)
+
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+
+    expect(workspace.folders.value[0]?.shortcutIds).toEqual(['recovery-shortcut'])
+    expect(workspace.launcherOrder.value).toContain('recovery-shortcut')
+    expect(workspace.preferences.value.dockItemIds).toContain('recovery-shortcut')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(localStorage.getItem(shortcutsKey)).toBe(corruptShortcuts)
+    expect(localStorage.getItem(foldersKey)).toBe(folderValue)
+    expect(localStorage.getItem(orderKey)).toBe(orderValue)
+    expect(localStorage.getItem(preferencesKey)).toBe(preferencesValue)
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(localStorage.getItem(shortcutsKey)).toBe(corruptShortcuts)
+
+    const previousVisibilityState = document.visibilityState
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(localStorage.getItem(shortcutsKey)).toBe(corruptShortcuts)
+    scope.stop()
+    expect(localStorage.getItem(shortcutsKey)).toBe(corruptShortcuts)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: previousVisibilityState })
+  })
+
+  it('persists an explicit shortcut edit after corrupt startup data', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem('inftab.shortcuts.v1', '{broken-shortcuts')
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const shortcut = { id: 'recovered-shortcut', title: '恢复入口', url: 'https://recovered.example/', color: '#abc', mark: 'R' }
+
+    expect(workspace.saveShortcut(shortcut)).toBe(true)
+    await vi.advanceTimersByTimeAsync(180)
+
+    expect(JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]')).toContainEqual(shortcut)
+  })
+
+  it('persists fallback shortcuts after the first explicit folder save when the key is missing', async () => {
+    vi.useFakeTimers()
+    localStorage.removeItem('inftab.shortcuts.v1')
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const folder = { id: 'first-folder', title: '首次文件夹', shortcutIds: [], color: '#369', mark: 'F' }
+
+    expect(workspace.saveFolder(folder)).toBe(true)
+    await vi.advanceTimersByTimeAsync(180)
+
+    expect(setItem.mock.calls.filter(([key]) => key === 'inftab.shortcuts.v1')).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]')).toHaveLength(workspace.shortcuts.value.length)
+  })
+
+  it('does not overwrite corrupt shortcut bytes when saving a folder', async () => {
+    vi.useFakeTimers()
+    const corruptShortcuts = '{broken-shortcuts'
+    localStorage.setItem('inftab.shortcuts.v1', corruptShortcuts)
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+
+    expect(workspace.saveFolder({ id: 'safe-folder', title: '安全文件夹', shortcutIds: [], color: '#369', mark: 'F' })).toBe(true)
+    await vi.advanceTimersByTimeAsync(180)
+
+    expect(localStorage.getItem('inftab.shortcuts.v1')).toBe(corruptShortcuts)
+  })
+
+  it('ignores wrong remote top-level types for collections and references', async () => {
+    const shortcut = { id: 'remote-shortcut', title: 'Remote shortcut', url: 'https://remote.example/', color: '#abc', mark: 'R' }
+    const note = { id: 'remote-note', title: 'Remote note', body: 'Saved body', updatedAt: 1 }
+    const shortcutValue = JSON.stringify([shortcut])
+    const noteValue = JSON.stringify([note])
+    localStorage.setItem('inftab.shortcuts.v1', shortcutValue)
+    localStorage.setItem('inftab.notes.v1', noteValue)
+    localStorage.setItem('inftab.active-note.v1', JSON.stringify(note.id))
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'inftab.shortcuts.v1', oldValue: shortcutValue, newValue: JSON.stringify({ broken: true }),
+    }))
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'inftab.notes.v1', oldValue: noteValue, newValue: JSON.stringify('broken'),
+    }))
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'inftab.active-note.v1', oldValue: JSON.stringify(note.id), newValue: JSON.stringify({ broken: true }),
+    }))
+    await vi.waitFor(() => {
+      expect(workspace.shortcuts.value).toEqual([shortcut])
+      expect(workspace.notes.value).toEqual([note])
+      expect(workspace.activeNoteId.value).toBe(note.id)
+    })
+
+    const replacementShortcut = { id: 'replacement-shortcut', title: 'Replacement', url: 'https://replacement.example/', color: '#369', mark: 'N' }
+    const replacementValue = JSON.stringify([replacementShortcut])
+    localStorage.setItem('inftab.shortcuts.v1', replacementValue)
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'inftab.shortcuts.v1', oldValue: shortcutValue, newValue: replacementValue,
+    }))
+    await vi.waitFor(() => expect(workspace.shortcuts.value).toEqual([replacementShortcut]))
   })
 })
 
@@ -217,6 +344,19 @@ describe('useLocalWorkspace home workspaces', () => {
     expect(workspace.homeWorkspaces.value[0]?.itemIds).toContain(link.id)
   })
 
+  it('uses the same strict URL precheck for backup preview and actual recovery', async () => {
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const before = JSON.stringify({ ...workspace.createBackup(), exportedAt: '' })
+    const incoming = workspace.createBackup()
+    incoming.shortcuts = [{ id: 'too-long', title: 'Too long', url: `https://example.com/${'é'.repeat(340)}`, color: '#abc', mark: 'T' }]
+
+    const result = await workspace.restoreBackup(incoming, 'replace')
+
+    expect(result).toContain('超长网址')
+    expect(JSON.stringify({ ...workspace.createBackup(), exportedAt: '' })).toBe(before)
+  })
+
   it('reorders workspace tabs while keeping the homepage first and the active group unchanged', () => {
     scope = effectScope()
     const workspace = scope.run(() => useLocalWorkspace())!
@@ -266,6 +406,52 @@ describe('useLocalWorkspace home workspaces', () => {
     expect(workspace.homeWorkspaces.value.map((item) => item.id)).toContain('remote-space')
     expect(workspace.activeHomeWorkspaceId.value).toBe(currentId)
     expect(workspace.homeWorkspaces.value.find((item) => item.id === 'remote-space')?.itemIds).toContain('remote-link')
+  })
+
+  it('keeps an explicitly owned entry when replacing from nineteen non-default workspaces', async () => {
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const incoming = workspace.createBackup()
+    incoming.shortcuts = [...incoming.shortcuts, { id: 'owned-link', title: 'Owned', url: 'https://owned.example/', color: '#abc', mark: 'O' }]
+    incoming.launcherOrder = [...incoming.launcherOrder, 'owned-link']
+    incoming.homeWorkspaces = Array.from({ length: 19 }, (_, index) => ({
+      id: `remote-space-${index}`,
+      name: `远程 ${index}`,
+      itemIds: index === 0 ? ['owned-link'] : [],
+    }))
+
+    expect(await workspace.restoreBackup(incoming, 'replace')).toBeUndefined()
+    expect(workspace.homeWorkspaces.value).toHaveLength(20)
+    expect(workspace.homeWorkspaces.value.find((item) => item.id === 'remote-space-0')?.itemIds).toContain('owned-link')
+    expect(workspace.homeWorkspaces.value.find((item) => item.id === 'default')?.itemIds).not.toContain('owned-link')
+  })
+
+  it('keeps backup ownership deterministic in merge and follows folder members', async () => {
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const incoming = workspace.createBackup()
+    incoming.shortcuts = [...incoming.shortcuts,
+      { id: 'merge-link', title: 'Merge link', url: 'https://merge.example/', color: '#abc', mark: 'M' },
+    ]
+    incoming.folders = [{ id: 'merge-folder', title: 'Merge folder', shortcutIds: ['merge-link'], color: '#abc', mark: 'F' }]
+    incoming.launcherOrder = ['merge-folder', 'merge-link']
+    incoming.homeWorkspaces = [{ id: 'remote-space', name: '远程', itemIds: ['merge-folder'] }]
+
+    expect(await workspace.restoreBackup(incoming, 'merge')).toBeUndefined()
+    const remote = workspace.homeWorkspaces.value.find((item) => item.id === 'remote-space')
+    expect(remote?.itemIds).toEqual(expect.arrayContaining(['merge-folder', 'merge-link']))
+    expect(workspace.homeWorkspaces.value.find((item) => item.id === 'default')?.itemIds).not.toContain('merge-link')
+  })
+
+  it('rejects a twenty-workspace import without changing any live state', async () => {
+    scope = effectScope()
+    const workspace = scope.run(() => useLocalWorkspace())!
+    const before = JSON.stringify({ ...workspace.createBackup(), exportedAt: '' })
+    const incoming = workspace.createBackup()
+    incoming.homeWorkspaces = Array.from({ length: 20 }, (_, index) => ({ id: `overflow-${index}`, name: `溢出 ${index}`, itemIds: [] }))
+
+    expect(await workspace.restoreBackup(incoming, 'replace')).toMatch(/20 个非默认工作区.*缺少默认工作区/)
+    expect(JSON.stringify({ ...workspace.createBackup(), exportedAt: '' })).toBe(before)
   })
 
   it('keeps locally and remotely created workspaces when both tabs edit at once', async () => {

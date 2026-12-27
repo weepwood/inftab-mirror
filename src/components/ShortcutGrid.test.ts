@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ShortcutGrid from './ShortcutGrid.vue'
 import type { LauncherItem } from '../types'
 import { launcherItems } from '../data/defaults'
+import { applyDockDrop } from '../data/dockDrop'
 
 const items: LauncherItem[] = Array.from({ length: 4 }, (_, index) => ({
   id: `item-${index}`,
@@ -24,6 +26,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(document, 'elementFromPoint')
 })
 
 describe('ShortcutGrid page cycling', () => {
@@ -460,6 +463,57 @@ describe('ShortcutGrid keyboard reordering', () => {
     expect(wrapper.emitted('moveByKeyboard')).toHaveLength(1)
     expect(wrapper.get('[role="status"]').text()).toContain('已经是第一个入口')
     wrapper.unmount()
+  })
+})
+
+describe('ShortcutGrid Dock pointer drops', () => {
+  it.each([
+    ['new entry before a target', ['target'], 'target', ['new', 'target'], '已将新入口固定到 Dock。'],
+    ['new entry into blank space', ['target'], undefined, ['target', 'new'], '已将新入口固定到 Dock。'],
+    ['docked entry before a target', ['target', 'new', 'other'], 'target', ['new', 'target', 'other'], '已调整新入口在 Dock 中的位置。'],
+    ['docked entry into blank space', ['target', 'new', 'other'], undefined, ['target', 'other', 'new'], '已调整新入口在 Dock 中的位置。'],
+    ['docked entry onto itself', ['target', 'new', 'other'], 'new', ['target', 'new', 'other'], '已保持新入口在 Dock 中的原顺序。'],
+    ['new entry rejected by a full Dock', [ ...Array.from({ length: 24 }, (_, index) => `dock-${index}`) ], 'dock-0', [ ...Array.from({ length: 24 }, (_, index) => `dock-${index}`) ], 'Dock 最多固定 24 个入口。'],
+    ['existing entry reordered in a full Dock', ['dock-0', 'dock-1', 'new', ...Array.from({ length: 21 }, (_, index) => `dock-${index + 2}`) ], 'dock-0', ['new', 'dock-0', 'dock-1', ...Array.from({ length: 21 }, (_, index) => `dock-${index + 2}`) ], '已调整新入口在 Dock 中的位置。'],
+  ] as const)('uses the actual pointer path for %s', async (_name, initialIds, targetId, expectedIds, announcement) => {
+    installAnimationEnvironment()
+    let dockIds = [...initialIds]
+    const dock = document.createElement('nav')
+    dock.className = 'home-dock'
+    const target = document.createElement('button')
+    if (targetId) target.dataset.dockItemId = targetId
+    dock.append(target)
+    document.body.append(dock)
+    const wrapper = mount(ShortcutGrid, {
+      props: {
+        items: [{ ...items[0]!, id: 'new', title: '新入口' }],
+        dockItemIds: dockIds,
+        dockDrop: (sourceId, id) => {
+          const result = applyDockDrop(dockIds, sourceId, id)
+          dockIds = result.dockItemIds
+          return result
+        },
+        columns: 2,
+        rows: 1,
+        iconSize: 64,
+        iconRadius: 24,
+        showNames: true,
+        currentPage: 0,
+        transitionDirection: 1,
+        transitionEffect: 'slide',
+        transitionDuration: 0,
+      },
+    })
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target })
+    const event = (type: string, values: Record<string, unknown>) => Object.assign(new Event(type, { bubbles: true, cancelable: true }), values)
+    wrapper.get('[data-item-id="new"]').element.dispatchEvent(event('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 }))
+    window.dispatchEvent(event('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
+    window.dispatchEvent(event('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
+    await nextTick()
+    expect(dockIds).toEqual(expectedIds)
+    expect(wrapper.get('[role="status"]').text()).toBe(announcement)
+    wrapper.unmount()
+    dock.remove()
   })
 })
 

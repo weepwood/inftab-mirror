@@ -6,6 +6,7 @@ import { defaultPreferences, launcherItems, wallpaperChoices } from './data/defa
 import * as imageProcessing from './data/images'
 import WeatherPanel from './components/WeatherPanel.vue'
 import App from './App.vue'
+import { storageWriteErrorEvent, storageWriteSuccessEvent } from './composables/useStoredState'
 
 // jsdom does not implement the modal top layer; real inertness/pickers are E2E checks.
 Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
@@ -98,6 +99,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  Reflect.deleteProperty(document, 'elementFromPoint')
 })
 
 describe('new-tab landmarks', () => {
@@ -151,6 +153,32 @@ describe('new-tab keyboard launcher ordering', () => {
       const status = wrapper.findAll('[role="status"]').find((item) => item.text().includes('已将天气移动到第2个位置'))
       expect(status?.text()).toContain('已将天气移动到第2个位置')
     })
+  })
+})
+
+describe('new-tab Dock pointer drops', () => {
+  it('persists the real Dock drop result and restores its order after remount', async () => {
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ ...defaultPreferences, dockItemIds: ['weather'] }))
+    await mountApp()
+    await vi.waitFor(() => expect(wrapper.find('.home-dock').exists()).toBe(true))
+
+    const dockTarget = wrapper.get('[data-dock-item-id="weather"]').element
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => dockTarget })
+    const pointerEvent = (type: string, values: Record<string, unknown>) => Object.assign(new Event(type, { bubbles: true, cancelable: true }), values)
+    wrapper.get('[data-item-id="countdowns"]').element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
+
+    await nextTick()
+    const status = wrapper.findAll('[role="status"]').find(item => item.text().includes('纪念日'))
+    expect(status?.text()).toBe('已将纪念日固定到 Dock。')
+    await flushLocalStorageWrites()
+    expect(JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').dockItemIds).toEqual(['countdowns', 'weather'])
+
+    wrapper.unmount()
+    wrapper = null!
+    await mountApp()
+    expect(wrapper.findAll('.home-dock-item').map(item => item.attributes('data-dock-item-id'))).toEqual(['countdowns', 'weather'])
   })
 })
 
@@ -1094,6 +1122,23 @@ describe('new-tab keyboard search', () => {
     await flushLocalStorageWrites()
 
     expect(localStorage.getItem('inftab.preferences.v1')).toContain('"showClock":true')
+    expect(wrapper.find('.storage-error-toast').exists()).toBe(false)
+  })
+
+  it('shows the existing backup warning when a concurrent merge is unsafe', async () => {
+    await mountApp()
+    window.dispatchEvent(new CustomEvent(storageWriteErrorEvent, {
+      detail: { key: 'inftab.preferences.v1', conflict: true },
+    }))
+    await nextTick()
+
+    expect(wrapper.get('.storage-error-toast').text()).toContain('本地数据未安全保存')
+    expect(wrapper.get('.storage-error-toast').text()).toContain('导出备份')
+
+    window.dispatchEvent(new CustomEvent(storageWriteSuccessEvent, {
+      detail: { key: 'inftab.preferences.v1' },
+    }))
+    await nextTick()
     expect(wrapper.find('.storage-error-toast').exists()).toBe(false)
   })
 

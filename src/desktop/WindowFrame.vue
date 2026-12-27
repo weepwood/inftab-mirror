@@ -4,7 +4,7 @@ import { PanelLeft, PanelRight } from '@lucide/vue'
 import interact from '@interactjs/interact'
 import '@interactjs/actions/drag'
 import '@interactjs/actions/resize'
-import '@interactjs/auto-start'
+import './interactAutoStart'
 import { fitWindow, dockWindow, resizeWindow, readGeometry, saveGeometry, type WindowGeometry, type WindowSnap, type ResizeEdges } from './windowGeometry'
 const props=defineProps<{kind:'finder'|'tool'; title:string; description?:string; label:string; geometryKey:string; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; dark?:boolean; hidden?:boolean}>()
 const emit=defineEmits<{activate:[];close:[];minimize:[];maximize:[];keydown:[event:KeyboardEvent]}>()

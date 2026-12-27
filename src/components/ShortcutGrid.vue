@@ -11,6 +11,7 @@ import { maxDockItems, type LauncherItem, type PageTransitionEffect } from '../t
 import { useShortcutDrag } from '../composables/useShortcutDrag'
 import { useShortcutParticles } from '../composables/useShortcutParticles'
 import { splitShortcutPages, reservedShortcutRows } from '../data/shortcutPagination'
+import type { DockDropHandler } from '../data/dockDrop'
 
 const ShortcutContextMenu = defineAsyncComponent(() => import('./ShortcutContextMenu.vue'))
 
@@ -18,6 +19,7 @@ const props = defineProps<{
   items: LauncherItem[]
   folderShortcuts?: LauncherItem[]
   dockItemIds?: string[]
+  dockDrop?: DockDropHandler
   columns: number
   rows: number
   iconSize: number

@@ -92,7 +92,7 @@ function applyHtml() {
   void execute(async () => {
     const entries = preview.value?.items ?? []
     if (previewWorkspaceId.value !== props.tools.activeId) throw new Error('工作区已切换，请重新预览。')
-    const existing = new Set(props.tools.shortcuts.map(item => normalizeWebUrl(item.url)))
+    const existing = new Set(props.tools.shortcuts.map(item => normalizeWebUrl(item.url, { allowOverlongCanonical: true })))
     const fresh = entries.filter(item => !existing.has(item.url))
     if (!fresh.length || props.tools.shortcuts.length + fresh.length > 500) throw new Error('可用空间或入口已变化，请重新预览。')
     const result = props.tools.importBookmarks(fresh)

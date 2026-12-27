@@ -1,5 +1,6 @@
 import { computed, ref, onScopeDispose, type Ref } from 'vue'
 import type { LauncherItem } from '../types'
+import { applyDockDrop, describeDockDrop, type DockDropHandler } from '../data/dockDrop'
 
 type DragEmit = {
   (event: 'dock', sourceId: string, targetId?: string): void
@@ -8,7 +9,9 @@ type DragEmit = {
   (event: 'open', item: LauncherItem, mouseEvent?: MouseEvent): void
 }
 
-export function useShortcutDrag(props: { readonly items: LauncherItem[]; readonly dockItemIds?: string[] }, emit: DragEmit, gridViewport: Ref<HTMLElement | undefined>, pages: Readonly<Ref<LauncherItem[][]>>, moveAnnouncement: Ref<string>) {
+type DragProps = { readonly items: LauncherItem[]; readonly dockItemIds?: string[]; readonly dockDrop?: DockDropHandler }
+
+export function useShortcutDrag(props: DragProps, emit: DragEmit, gridViewport: Ref<HTMLElement | undefined>, pages: Readonly<Ref<LauncherItem[][]>>, moveAnnouncement: Ref<string>) {
   const draggingId = ref('')
   const dragPosition = ref({ x: 0, y: 0 })
   const draggedItem = computed(() => props.items.find((item) => item.id === draggingId.value))
@@ -21,7 +24,6 @@ export function useShortcutDrag(props: { readonly items: LauncherItem[]; readonl
     clientY: number
     sourceId: string
     targetId: string
-    dockTargetId?: string
     dragging: boolean
     scrolling: boolean
     scrollContainer?: HTMLElement
@@ -105,7 +107,6 @@ export function useShortcutDrag(props: { readonly items: LauncherItem[]; readonl
     dragPosition.value = { x: event.clientX, y: event.clientY }
     const hit = document.elementFromPoint(event.clientX, event.clientY)
     const inDock = hit?.closest('.home-dock')
-    pointer.dockTargetId = hit?.closest<HTMLElement>('[data-dock-item-id]')?.dataset.dockItemId
     const target = inDock ? undefined : hit?.closest<HTMLElement>('[data-item-id]')
     if (target?.dataset.itemId) pointer.targetId = target.dataset.itemId
     if (!inDock) scheduleEdgePageTurn(event.clientX)
@@ -155,11 +156,13 @@ export function useShortcutDrag(props: { readonly items: LauncherItem[]; readonl
     } else if (pointer.dragging && document.elementFromPoint(event.clientX, event.clientY)?.closest('.home-dock')) {
       const sourceId = pointer.sourceId
       const title = props.items.find((item) => item.id === sourceId)?.title ?? '入口'
-      const alreadyDocked = props.dockItemIds?.includes(sourceId) ?? false
-      if (sourceId !== pointer.dockTargetId) emit('dock', sourceId, pointer.dockTargetId)
-      moveAnnouncement.value = alreadyDocked
-        ? `已调整${title}在 Dock 中的位置。`
-        : `已将${title}固定到 Dock。`
+      const dropTarget = document.elementFromPoint(event.clientX, event.clientY)
+      const dockTargetId = dropTarget?.closest<HTMLElement>('[data-dock-item-id]')?.dataset.dockItemId
+      const result = props.dockDrop
+        ? props.dockDrop(sourceId, dockTargetId)
+        : applyDockDrop(props.dockItemIds ?? [], sourceId, dockTargetId)
+      if (!props.dockDrop && result.status !== 'capacity' && result.status !== 'unchanged') emit('dock', sourceId, dockTargetId)
+      moveAnnouncement.value = describeDockDrop(title, result)
       suppressNextClick()
     } else if (pointer.dragging && pointer.sourceId !== pointer.targetId) {
       emit('reorder', pointer.sourceId, pointer.targetId)

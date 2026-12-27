@@ -1,4 +1,4 @@
-import { parseWorkspaceBackup, type WorkspaceBackup } from './backup'
+import type { WorkspaceBackup } from './backup'
 import { createLocalId } from './createId'
 
 export type HistoryReason = 'daily' | 'manual' | 'before-change'
@@ -101,6 +101,8 @@ export async function listHistory(): Promise<HistorySummary[]> {
   } finally { db.close() }
 }
 export async function readHistory(id: string): Promise<WorkspaceBackup> {
+  // Only reads need validation. Resolve the parser before starting the IndexedDB transaction.
+  const { parseWorkspaceBackup } = await import('./backup')
   const db = await openHistory()
   try {
     return await new Promise((resolve, reject) => {

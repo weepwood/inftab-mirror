@@ -4,7 +4,7 @@
 
 本轮实现聚焦 **新建／编辑快捷入口** 的完整流程：打开、填写、外观调整、校验、图片处理、保存／取消和焦点恢复；另修复全量回归中复现的工作区菜单延迟收起问题。不改首页「雾林」视觉方向，不重写搜索、分页、工作区数据或备份协议，也不将本轮描述为全站审计。
 
-沿用 Vue 3、TypeScript、共享 CSS、系统字体和 Lucide 图标。约定来自 [`ui-design.md`](ui-design.md)、[`implemented-features.md`](implemented-features.md) 和 README；仓库没有 `AGENTS.md`。没有新增运行时依赖、远程字体或设计资源。
+沿用 Vue 3、TypeScript、共享 CSS、系统字体和 Lucide 图标。约定来自 [`ui-design.md`](ui-design.md)、[`implemented-features.md`](implemented-features.md)、README 和根 [`AGENTS.md`](../AGENTS.md)。没有新增运行时依赖、远程字体或设计资源。
 
 参考用户指定的两个 MIT skill 仓库，固定到本轮读取的提交，而非随上游浮动：
 

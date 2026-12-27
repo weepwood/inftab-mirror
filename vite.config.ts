@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   base: './',
@@ -21,6 +22,13 @@ export default defineConfig({
   }],
   server: { allowedHosts: ['.e2b.app'] },
   preview: { allowedHosts: ['.e2b.app'] },
+  resolve: {
+    alias: {
+      // Keep the existing named icon imports while replacing the lazy-only
+      // Lucide runtime with the small, path-compatible local renderer.
+      '@lucide/vue': fileURLToPath(new URL('./src/components/lucideIcons.ts', import.meta.url)),
+    },
+  },
   build: {
     rolldownOptions: {
       output: {
@@ -31,18 +39,22 @@ export default defineConfig({
             { name: 'startup', tags: ['$initial'], priority: 20 },
             // Only Swiper-owned modules qualify for the separate gzip allowance.
             { name: 'swiper-vendor', test: /\/node_modules\/swiper\//, priority: 30, includeDependenciesRecursively: false },
-            // Coalesce only non-startup Lucide modules: a dozen tiny icon files
-            // otherwise repeat import/gzip overhead. Never pull tools into home.
+            // Coalesce only non-startup Lucide modules and their small renderer
+            // runtime: a dozen tiny icon files otherwise repeat request/gzip
+            // overhead. Never pull tools into home.
             {
               name: 'shared-icons',
-              test: /\/node_modules\/@lucide\/vue\/dist\/esm\/icons\//,
+              test: /(?:\/node_modules\/@lucide\/vue\/dist\/esm\/(?:icons\/|createLucideIcon\.mjs$|Icon\.mjs$|context\.mjs$|shared\/)|\/src\/components\/lucideIcons\.ts$)/,
               priority: 10,
               includeDependenciesRecursively: false,
             },
             // Both desktop shell views mount together, but never on classic home.
             { name: 'desktop-shell', test: /\/src\/desktop\/(?:DesktopShell|DesktopMenus)\.vue/, includeDependenciesRecursively: false },
             { name: 'desktop-transactions', test: /\/src\/desktop\/(?:desktopOperations|transactionIntent)\.ts/, includeDependenciesRecursively: false },
-            { name: 'workspace-recovery', test: /\/src\/(?:data\/backup\.ts|composables\/workspaceBackup\.ts)/, includeDependenciesRecursively: false },
+            // The daily IndexedDB check runs on classic home without opening settings.
+            { name: 'backup-history', test: /\/src\/data\/backupHistory\.ts$/, includeDependenciesRecursively: false },
+            // Keep the parser and its small validation/merge helpers in one lazy request.
+            { name: 'workspace-recovery', test: /\/src\/(?:data\/(?:backup|mergeById|themeEditorData)|composables\/workspaceBackup)\.ts$/, includeDependenciesRecursively: false },
             // Related opt-in widgets share templates and imports, but never pull
             // a panel or a permission request into the startup graph.
             {
@@ -75,7 +87,7 @@ export default defineConfig({
             // overhead without pulling them into the homepage startup graph.
             {
               name: 'settings-tools',
-              test: /\/src\/components\/(?:RangeField|SettingsPanel|CustomThemeEditor|ConfigMigration|ShortcutManager|HomeLayoutEditor)\.vue|\/src\/data\/(?:backupHistory|shortcutBatch|downloadBackup|bookmarkHtml|configMigration|themeExchange|homeWidgetPresets|layoutEditor)\.ts/,
+              test: /\/src\/components\/(?:RangeField|SettingsPanel|CustomThemeEditor|ConfigMigration|ShortcutManager|HomeLayoutEditor)\.vue|\/src\/data\/(?:shortcutBatch|downloadBackup|bookmarkHtml|configMigration|themeExchange|homeWidgetPresets|layoutEditor)\.ts/,
               includeDependenciesRecursively: false,
             },
             // Small offline tools share Vue/icon imports and repeated form markup.

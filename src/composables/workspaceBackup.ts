@@ -1,7 +1,7 @@
 import type { Ref } from 'vue'
-import type { WorkspaceBackup } from '../data/backup'
+import { normalizeBackupWorkspaceOwnership, validateBackupWorkspaceContainer, type WorkspaceBackup } from '../data/backup'
 import { defaultPreferences } from '../data/defaults'
-import { defaultHomeWorkspace, maxHomeWorkspaces, sanitizeActiveHomeWorkspaceId, sanitizeHomeWorkspaces } from '../data/homeWorkspaces'
+import { defaultHomeWorkspace, maxHomeWorkspaces, sanitizeActiveHomeWorkspaceId, sanitizeHomeWorkspaces, type HomeWorkspace } from '../data/homeWorkspaces'
 import { sanitizeActiveNoteId, sanitizeCountdowns, sanitizeCustomSearchEngines, sanitizeFolders, sanitizeHabits, sanitizeLauncherOrder, sanitizeNotes, sanitizePreferences, sanitizeShortcuts, sanitizeTodos, sanitizeWeatherCity } from '../data/sanitize'
 import { defaultFocusTimerState, sanitizeFocusTimerState } from '../data/focusTimerState'
 import { maxHabits } from '../data/habits'
@@ -28,16 +28,48 @@ export function restoreWorkspaceBackup(state:BackupCells,backup:WorkspaceBackup,
       }
       return undefined
     }
-    if (backup.homeWorkspaces && backup.homeWorkspaces.length > maxHomeWorkspaces) {
-      return `导入失败：主页工作区超过数量上限（最多 ${maxHomeWorkspaces} 组），未导入任何数据。`
+    try {
+      validateBackupWorkspaceContainer(backup.homeWorkspaces)
+    } catch (error) {
+      return `${error instanceof Error ? error.message : '备份工作区无法安全恢复。'} 未导入任何数据。`
     }
-    const importedShortcuts = sanitizeShortcuts(backup.shortcuts)
+    const importedShortcuts = sanitizeShortcuts(backup.shortcuts, { allowOverlongCanonical: false })
+    if (importedShortcuts.length !== backup.shortcuts.length) {
+      return '导入失败：备份中的快捷入口包含无效或超长网址，未导入任何数据。'
+    }
     const importedFolders = sanitizeFolders(backup.folders, importedShortcuts)
     const importedTodos = sanitizeTodos(backup.todos)
     const importedHabits = sanitizeHabits(backup.habits ?? [])
     const importedCountdowns = sanitizeCountdowns(backup.countdowns)
     const importedNotes = sanitizeNotes(backup.notes)
     const importedCustomSearchEngines = sanitizeCustomSearchEngines(backup.customSearchEngines ?? [])
+    const importedWorkspaceItemIds = new Set([
+      ...builtInLauncherIds,
+      ...importedShortcuts.map((item) => item.id),
+      ...importedFolders.map((item) => item.id),
+    ])
+    let incomingWorkspaces: HomeWorkspace[]
+    try {
+      const fallbackWorkspaceItems = [
+        ...backup.launcherOrder,
+        ...importedShortcuts.map((item) => item.id),
+        ...importedFolders.map((item) => item.id),
+      ]
+      incomingWorkspaces = normalizeBackupWorkspaceOwnership(
+        sanitizeHomeWorkspaces(
+          backup.homeWorkspaces ?? [defaultHomeWorkspace(fallbackWorkspaceItems)],
+          fallbackWorkspaceItems,
+          builtInLauncherIds,
+          importedWorkspaceItemIds,
+          { preserveExplicitOwnership: true },
+        ),
+        importedShortcuts,
+        importedFolders,
+        builtInLauncherIds,
+      )
+    } catch (error) {
+      return `${error instanceof Error ? error.message : '备份入口归属无法安全恢复。'} 未导入任何数据。`
+    }
     if (mode === 'replace') {
       customSearchEngines.value = importedCustomSearchEngines
       shortcuts.value = importedShortcuts
@@ -51,17 +83,7 @@ export function restoreWorkspaceBackup(state:BackupCells,backup:WorkspaceBackup,
       weatherCity.value = sanitizeWeatherCity(backup.weatherCity)
       focusTimer.value = backup.focusTimer ? sanitizeFocusTimerState(backup.focusTimer) : structuredClone(defaultFocusTimerState)
       preferences.value = sanitizePreferences(backup.preferences)
-      const allowedWorkspaceItemIds = new Set([
-        ...builtInLauncherIds,
-        ...importedShortcuts.map((item) => item.id),
-        ...importedFolders.map((item) => item.id),
-      ])
-      homeWorkspaces.value = sanitizeHomeWorkspaces(
-        backup.homeWorkspaces ?? [defaultHomeWorkspace(backup.launcherOrder)],
-        backup.launcherOrder,
-        builtInLauncherIds,
-        allowedWorkspaceItemIds,
-      )
+      homeWorkspaces.value = incomingWorkspaces
       activeHomeWorkspaceId.value = sanitizeActiveHomeWorkspaceId(backup.activeHomeWorkspaceId, homeWorkspaces.value)
       if (preferences.value.engine.startsWith('custom:')
         && !customSearchEngines.value.some((engine) => 'custom:' + engine.id === preferences.value.engine)) {
@@ -96,17 +118,16 @@ export function restoreWorkspaceBackup(state:BackupCells,backup:WorkspaceBackup,
     const existingById = new Map(shortcuts.value.map(item => [item.id, item]))
     const mergedShortcutItems = sanitizeShortcuts(mergeById(shortcuts.value, importedShortcuts.map(item => item.tags === undefined && existingById.get(item.id)?.tags !== undefined ? { ...item, tags: existingById.get(item.id)!.tags } : item)))
     const mergedFolderItems = sanitizeFolders(mergeById(folders.value, importedFolders), mergedShortcutItems)
-    const allowedWorkspaceItemIds = new Set([
-      ...builtInLauncherIds,
-      ...mergedShortcutItems.map((item) => item.id),
-      ...mergedFolderItems.map((item) => item.id),
-    ])
-    const incomingWorkspaces = sanitizeHomeWorkspaces(
-      backup.homeWorkspaces ?? [defaultHomeWorkspace(backup.launcherOrder)],
-      backup.launcherOrder,
-      builtInLauncherIds,
-      allowedWorkspaceItemIds,
-    )
+    const existingWorkspaceOwner = (itemId: string) => homeWorkspaces.value.find((workspace) => workspace.itemIds.includes(itemId))?.id
+    const incomingWorkspaceOwner = (itemId: string) => incomingWorkspaces.find((workspace) => workspace.itemIds.includes(itemId))?.id
+    const importedItemIds = new Set([...importedShortcuts.map((item) => item.id), ...importedFolders.map((item) => item.id)])
+    for (const itemId of importedItemIds) {
+      const currentOwner = existingWorkspaceOwner(itemId)
+      const incomingOwner = incomingWorkspaceOwner(itemId)
+      if (currentOwner && incomingOwner && currentOwner !== incomingOwner) {
+        return `合并失败：入口“${itemId}”在不同工作区之间发生归属冲突，无法安全判断，未导入任何数据。`
+      }
+    }
     const mergedWorkspaceIds = new Set([
       ...homeWorkspaces.value.map((workspace) => workspace.id),
       ...incomingWorkspaces.map((workspace) => workspace.id),
@@ -114,9 +135,6 @@ export function restoreWorkspaceBackup(state:BackupCells,backup:WorkspaceBackup,
     if (mergedWorkspaceIds.size > maxHomeWorkspaces) {
       return `合并失败：主页工作区将超过数量上限（最多 ${maxHomeWorkspaces} 组），未导入任何数据。`
     }
-    customSearchEngines.value = sanitizeCustomSearchEngines(mergeById(customSearchEngines.value, importedCustomSearchEngines))
-    shortcuts.value = mergedShortcutItems
-    folders.value = mergedFolderItems
     const incomingWorkspaceById = new Map(incomingWorkspaces.map((workspace) => [workspace.id, workspace]))
     const existingWorkspaceIds = new Set(homeWorkspaces.value.map((workspace) => workspace.id))
     const mergedWorkspaces = homeWorkspaces.value.map((existing) => {
@@ -131,7 +149,25 @@ export function restoreWorkspaceBackup(state:BackupCells,backup:WorkspaceBackup,
     const importedActiveWorkspaceId = incomingWorkspaceById.has(backup.activeHomeWorkspaceId ?? '')
       ? backup.activeHomeWorkspaceId
       : activeHomeWorkspaceId.value
-    homeWorkspaces.value = sanitizeHomeWorkspaces(mergedWorkspaces, launcherOrder.value, builtInLauncherIds, allowedWorkspaceItemIds)
+    let normalizedMergedWorkspaces: HomeWorkspace[]
+    try {
+      normalizedMergedWorkspaces = normalizeBackupWorkspaceOwnership(
+        sanitizeHomeWorkspaces(mergedWorkspaces, launcherOrder.value, builtInLauncherIds, new Set([
+          ...builtInLauncherIds,
+          ...mergedShortcutItems.map((item) => item.id),
+          ...mergedFolderItems.map((item) => item.id),
+        ]), { preserveExplicitOwnership: true }),
+        mergedShortcutItems,
+        mergedFolderItems,
+        builtInLauncherIds,
+      )
+    } catch (error) {
+      return `${error instanceof Error ? error.message : '合并后的入口归属无法安全恢复。'} 未导入任何数据。`
+    }
+    customSearchEngines.value = sanitizeCustomSearchEngines(mergeById(customSearchEngines.value, importedCustomSearchEngines))
+    shortcuts.value = mergedShortcutItems
+    folders.value = mergedFolderItems
+    homeWorkspaces.value = normalizedMergedWorkspaces
     activeHomeWorkspaceId.value = sanitizeActiveHomeWorkspaceId(importedActiveWorkspaceId, homeWorkspaces.value)
     launcherOrder.value = sanitizeLauncherOrder([...launcherOrder.value, ...backup.launcherOrder], shortcuts.value, folders.value)
     todos.value = sanitizeTodos(mergeById(todos.value, importedTodos))

@@ -2,7 +2,8 @@ import { effectScope, nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultPreferences } from '../data/defaults'
 import { sanitizePreferences } from '../data/sanitize'
-import { useStoredState, flushStoredState } from './useStoredState'
+import { isRecord } from '../data/validation'
+import { discardStoredWrite, flushStoredState, storageWriteErrorEvent, storageWriteSuccessEvent, useStoredState } from './useStoredState'
 
 function installMemoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial))
@@ -40,6 +41,40 @@ describe('useStoredState', () => {
 
     expect(preferences.value.columns).toBe(8)
     expect(JSON.parse(storage.get('prefs.v1') ?? '{}').columns).toBe(8)
+  })
+
+  it('keeps malformed storage bytes untouched until an explicit edit', async () => {
+    vi.useFakeTimers()
+    const malformed = '{invalid-json'
+    const storage = installMemoryStorage({ 'prefs.v1': malformed })
+    const statuses: string[] = []
+    const state = useStoredState('prefs.v1', defaultPreferences, sanitizePreferences, {
+      onInitialRead: (status) => statuses.push(status),
+    })
+
+    await vi.advanceTimersByTimeAsync(180)
+    expect(statuses).toEqual(['corrupt'])
+    expect(storage.get('prefs.v1')).toBe(malformed)
+
+    state.value.columns = 8
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(180)
+    expect(JSON.parse(storage.get('prefs.v1') ?? '{}').columns).toBe(8)
+  })
+
+  it('reports unavailable storage without attempting a replacement write', () => {
+    const write = vi.fn()
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('blocked') },
+      setItem: write,
+    })
+    const statuses: string[] = []
+    useStoredState('prefs.v1', defaultPreferences, sanitizePreferences, {
+      onInitialRead: (status) => statuses.push(status),
+    })
+
+    expect(statuses).toEqual(['unavailable'])
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('coalesces rapid edits into a single storage write', async () => {
@@ -349,6 +384,94 @@ describe('useStoredState', () => {
 
 
 describe('storage failure recovery', () => {
+  function installStorageEvents(initial: Record<string, string> = {}) {
+    const storage = installMemoryStorage(initial)
+    const listeners = new Map<string, (event: StorageEvent) => void | Promise<void>>()
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, listener: (event: StorageEvent) => void) => listeners.set(type, listener),
+      removeEventListener: vi.fn(),
+    })
+    return { storage, dispatch: (event: StorageEvent) => listeners.get('storage')!(event) }
+  }
+
+  it('rejects wrong remote top-level types while preserving a pending collection edit', async () => {
+    vi.useFakeTimers()
+    const { storage, dispatch } = installStorageEvents({ 'state.v1': '["saved"]' })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useStoredState<string[]>('state.v1', ['fallback'], value => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [], { validateExternalValue: Array.isArray }))!
+      state.value = ['local edit']
+      await nextTick()
+
+      await dispatch({ key: 'state.v1', oldValue: '["saved"]', newValue: '{"wrong":true}' } as StorageEvent)
+      expect(state.value).toEqual(['local edit'])
+      expect(vi.getTimerCount()).toBe(1)
+
+      await dispatch({ key: 'state.v1', oldValue: '["saved"]', newValue: 'null' } as StorageEvent)
+      expect(state.value).toEqual(['local edit'])
+      expect(vi.getTimerCount()).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(180)
+      expect(storage.get('state.v1')).toBe('["local edit"]')
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('keeps explicit deletion and clear distinct from JSON null and accepts an empty collection', async () => {
+    const { dispatch } = installStorageEvents({ 'state.v1': '["saved"]' })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useStoredState<string[]>('state.v1', ['fallback'], value => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [], { validateExternalValue: Array.isArray }))!
+
+      await dispatch({ key: 'state.v1', oldValue: '["saved"]', newValue: 'null' } as StorageEvent)
+      expect(state.value).toEqual(['saved'])
+
+      await dispatch({ key: 'state.v1', oldValue: '["saved"]', newValue: '[]' } as StorageEvent)
+      expect(state.value).toEqual([])
+
+      await dispatch({ key: 'state.v1', oldValue: '[]', newValue: null } as StorageEvent)
+      expect(state.value).toEqual(['fallback'])
+
+      await dispatch({ key: null, oldValue: null, newValue: null } as StorageEvent)
+      expect(state.value).toEqual(['fallback'])
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('applies a later valid remote collection after an ignored malformed event', async () => {
+    const { dispatch } = installStorageEvents({ 'state.v1': '["before"]' })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useStoredState<string[]>('state.v1', [], value => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [], { validateExternalValue: Array.isArray }))!
+
+      await dispatch({ key: 'state.v1', oldValue: '["before"]', newValue: '"wrong"' } as StorageEvent)
+      expect(state.value).toEqual(['before'])
+      await dispatch({ key: 'state.v1', oldValue: '"wrong"', newValue: '["after"]' } as StorageEvent)
+      expect(state.value).toEqual(['after'])
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('rejects non-object remote values for object state before normalization', async () => {
+    const { dispatch } = installStorageEvents({ 'prefs.v1': '{"title":"saved"}' })
+    const scope = effectScope()
+    try {
+      const state = scope.run(() => useStoredState('prefs.v1', { title: 'fallback' }, value => isRecord(value) ? { title: typeof value.title === 'string' ? value.title : '' } : { title: '' }, { validateExternalValue: isRecord }))!
+
+      await dispatch({ key: 'prefs.v1', oldValue: '{"title":"saved"}', newValue: '[]' } as StorageEvent)
+      expect(state.value).toEqual({ title: 'saved' })
+      await dispatch({ key: 'prefs.v1', oldValue: '[]', newValue: 'null' } as StorageEvent)
+      expect(state.value).toEqual({ title: 'saved' })
+      await dispatch({ key: 'prefs.v1', oldValue: 'null', newValue: '{"title":"remote"}' } as StorageEvent)
+      expect(state.value).toEqual({ title: 'remote' })
+    } finally {
+      scope.stop()
+    }
+  })
+
   it('ignores corrupt remote JSON without cancelling pending edits', async () => {
     vi.useFakeTimers()
     const storage = installMemoryStorage({ 'state.v1': '{"title":"saved"}' })
@@ -463,4 +586,219 @@ it('flushes guarded edits immediately, reports failures and allows a retry',()=>
   expect(flushStoredState(value)).toBe(true)
   expect(write).toHaveBeenCalledTimes(2)
  }finally{scope.stop()}
+})
+
+describe('concurrent merge protection', () => {
+  function installWindowEvents() {
+    const listeners = new Map<string, Set<(event: Event) => unknown>>()
+    const documentListeners = new Map<string, Set<(event?: Event) => unknown>>()
+    const document = {
+      visibilityState: 'visible',
+      addEventListener: (type: string, listener: (event?: Event) => unknown) => {
+        const current = documentListeners.get(type) ?? new Set()
+        current.add(listener)
+        documentListeners.set(type, current)
+      },
+      removeEventListener: (type: string, listener: (event?: Event) => unknown) => documentListeners.get(type)?.delete(listener),
+    }
+    const window = {
+      document,
+      addEventListener: (type: string, listener: (event: Event) => unknown) => {
+        const current = listeners.get(type) ?? new Set()
+        current.add(listener)
+        listeners.set(type, current)
+      },
+      removeEventListener: (type: string, listener: (event: Event) => unknown) => listeners.get(type)?.delete(listener),
+      dispatchEvent: (event: Event) => {
+        listeners.get(event.type)?.forEach(listener => { void listener(event) })
+        return true
+      },
+    }
+    vi.stubGlobal('window', window)
+    return {
+      dispatchStorage: async (event: StorageEvent) => {
+        await Promise.all([...listeners.get('storage') ?? []].map(listener => listener(event)))
+      },
+      dispatchPagehide: () => listeners.get('pagehide')?.forEach(listener => { void listener(new Event('pagehide')) }),
+      dispatchVisibility: () => documentListeners.get('visibilitychange')?.forEach(listener => { void listener(new Event('visibilitychange')) }),
+      addWindowListener: (type: string, listener: (event: Event) => unknown) => window.addEventListener(type, listener),
+    }
+  }
+
+  it('protects a key when the merge module fails and leaves other keys writable', async () => {
+    vi.useFakeTimers()
+    const previous = JSON.stringify({ first: 'before' })
+    const external = JSON.stringify({ first: 'remote' })
+    const values = new Map([
+      ['state.v1', previous],
+      ['other.v1', '"before"'],
+    ])
+    const setItem = vi.fn((key: string, value: string) => values.set(key, value))
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem,
+      removeItem: (key: string) => { values.delete(key) },
+    })
+    const events = installWindowEvents()
+    const errors: Event[] = []
+    events.addWindowListener(storageWriteErrorEvent, event => errors.push(event))
+    const scope = effectScope()
+    try {
+      const failingLoader = vi.fn(async () => { throw new Error('merge chunk unavailable') })
+      const state = scope.run(() => useStoredState('state.v1', { first: 'before' }, undefined, { loadConcurrentState: failingLoader }))!
+      const other = scope.run(() => useStoredState('other.v1', 'before', undefined, { mergeConcurrentChanges: false }))!
+      state.value.first = 'local'
+      other.value = 'other local'
+      await nextTick()
+      values.set('state.v1', external)
+
+      await events.dispatchStorage({ key: 'state.v1', oldValue: previous, newValue: external } as StorageEvent)
+      expect(state.value).toEqual({ first: 'local' })
+      expect(values.get('state.v1')).toBe(external)
+      expect(flushStoredState(state)).toBe(false)
+
+      events.dispatchPagehide()
+      events.dispatchVisibility()
+      await vi.advanceTimersByTimeAsync(180)
+      expect(setItem).toHaveBeenCalledTimes(1)
+      expect(setItem).toHaveBeenCalledWith('other.v1', '"other local"')
+      expect(errors.some(event => (event as CustomEvent).detail?.conflict === true)).toBe(true)
+
+      // Explicit recovery clears only this key's guard. A later edit can save.
+      discardStoredWrite(state)
+      state.value.first = 'recovered'
+      await vi.advanceTimersByTimeAsync(180)
+      expect(values.get('state.v1')).toBe('{"first":"recovered"}')
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('keeps edits during a pending merge out of storage until a reliable result arrives', async () => {
+    vi.useFakeTimers()
+    const previous = JSON.stringify({ first: 'before', second: 'before' })
+    const external = JSON.stringify({ first: 'before', second: 'remote' })
+    const values = new Map([['state.v1', previous]])
+    const setItem = vi.fn((key: string, value: string) => values.set(key, value))
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem,
+      removeItem: (key: string) => { values.delete(key) },
+    })
+    const events = installWindowEvents()
+    const scope = effectScope()
+    try {
+      const mergeModule = await import('./concurrentState')
+      let resolveLoader!: (module: typeof mergeModule) => void
+      const waitingPromise = new Promise<typeof mergeModule>(resolve => { resolveLoader = resolve })
+      const waitingLoader = vi.fn(() => waitingPromise)
+      const state = scope.run(() => useStoredState('state.v1', { first: 'before', second: 'before' }, undefined, { loadConcurrentState: waitingLoader }))!
+      state.value.first = 'first local'
+      await nextTick()
+      values.set('state.v1', external)
+      const pendingEvent = events.dispatchStorage({ key: 'state.v1', oldValue: previous, newValue: external } as StorageEvent)
+      state.value.first = 'latest local'
+      await nextTick()
+
+      expect(flushStoredState(state)).toBe(false)
+      events.dispatchPagehide()
+      await vi.advanceTimersByTimeAsync(180)
+      expect(setItem).not.toHaveBeenCalled()
+
+      resolveLoader(mergeModule)
+      await pendingEvent
+      await vi.advanceTimersByTimeAsync(180)
+      expect(state.value).toEqual({ first: 'latest local', second: 'remote' })
+      expect(values.get('state.v1')).toBe(JSON.stringify(state.value))
+      expect(setItem).toHaveBeenCalledTimes(1)
+      expect(flushStoredState(state)).toBe(true)
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('keeps a conflict guarded across deletion and baseline-free events', async () => {
+    vi.useFakeTimers()
+    const previous = JSON.stringify({ value: 'before' })
+    const external = JSON.stringify({ value: 'remote' })
+    const values = new Map([['state.v1', previous]])
+    const setItem = vi.fn((key: string, value: string) => values.set(key, value))
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem,
+      removeItem: (key: string) => { values.delete(key) },
+    })
+    const events = installWindowEvents()
+    const scope = effectScope()
+    try {
+      const failingLoader = vi.fn(async () => { throw new Error('merge chunk unavailable') })
+      const state = scope.run(() => useStoredState('state.v1', { value: 'before' }, undefined, { loadConcurrentState: failingLoader }))!
+      state.value.value = 'local'
+      await nextTick()
+      values.set('state.v1', external)
+      await events.dispatchStorage({ key: 'state.v1', oldValue: previous, newValue: external } as StorageEvent)
+
+      values.delete('state.v1')
+      await events.dispatchStorage({ key: 'state.v1', oldValue: external, newValue: null } as StorageEvent)
+      await events.dispatchStorage({ key: 'state.v1', newValue: JSON.stringify({ value: 'without baseline' }) } as StorageEvent)
+      expect(state.value).toEqual({ value: 'local' })
+      expect(values.has('state.v1')).toBe(false)
+      expect(flushStoredState(state)).toBe(false)
+      expect(setItem).not.toHaveBeenCalled()
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('resolves a prior conflict through a later reliable merge and clears the warning state', async () => {
+    vi.useFakeTimers()
+    const previous = JSON.stringify({ first: 'before', second: 'before' })
+    const external = JSON.stringify({ first: 'remote', second: 'before' })
+    const latest = JSON.stringify({ first: 'remote', second: 'latest' })
+    const values = new Map([['state.v1', previous]])
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value) },
+      removeItem: (key: string) => { values.delete(key) },
+    })
+    const events = installWindowEvents()
+    const successes: Event[] = []
+    events.addWindowListener(storageWriteSuccessEvent, event => successes.push(event))
+    const scope = effectScope()
+    try {
+      const mergeModule = await import('./concurrentState')
+      let fail = true
+      const throwingModule = {
+        ...mergeModule,
+        mergeConcurrentEdits: (() => { throw new Error('merge calculation failed') }) as typeof mergeModule.mergeConcurrentEdits,
+      }
+      const loader = vi.fn(async () => {
+        return fail ? throwingModule : mergeModule
+      })
+      const state = scope.run(() => useStoredState('state.v1', { first: 'before', second: 'before' }, undefined, { loadConcurrentState: loader }))!
+      state.value.first = 'local'
+      await nextTick()
+      values.set('state.v1', external)
+      await events.dispatchStorage({ key: 'state.v1', oldValue: previous, newValue: external } as StorageEvent)
+      expect(flushStoredState(state)).toBe(false)
+
+      fail = false
+      values.set('state.v1', latest)
+      await events.dispatchStorage({ key: 'state.v1', oldValue: external, newValue: latest } as StorageEvent)
+      // The merged local edit is still only in memory until the recovery write.
+      expect(successes).toHaveLength(0)
+      expect(values.get('state.v1')).toBe(latest)
+      await vi.advanceTimersByTimeAsync(180)
+      expect(state.value).toEqual({ first: 'local', second: 'latest' })
+      expect(values.get('state.v1')).toBe(JSON.stringify(state.value))
+      expect(successes.length).toBeGreaterThan(0)
+      expect(flushStoredState(state)).toBe(true)
+
+      state.value.second = 'after recovery'
+      await vi.advanceTimersByTimeAsync(180)
+      expect(values.get('state.v1')).toBe(JSON.stringify(state.value))
+    } finally {
+      scope.stop()
+    }
+  })
 })

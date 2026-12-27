@@ -131,6 +131,15 @@ describe('local state sanitization', () => {
     expect(note?.body).toBe('b'.repeat(499_999))
   })
 
+  it('keeps legacy overlong canonical URLs when reading stored shortcuts', () => {
+    const rawUrl = `https://example.com/${'é'.repeat(340)}`
+    expect(sanitizeShortcuts([{ id: 'legacy', title: 'Legacy', url: rawUrl, color: '#abc', mark: 'L' }])).toEqual([expect.objectContaining({
+      id: 'legacy',
+      url: `https://example.com/${'%C3%A9'.repeat(340)}`,
+    })])
+    expect(sanitizeShortcuts([{ id: 'new', title: 'New', url: rawUrl, color: '#abc', mark: 'N' }], { allowOverlongCanonical: false })).toEqual([])
+  })
+
   it('keeps bounded engine, folder, countdown, habit, and city labels intact', () => {
     const emoji40 = `${'x'.repeat(39)}😀tail`
     const emoji80 = `${'x'.repeat(79)}😀tail`
