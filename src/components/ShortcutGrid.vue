@@ -195,16 +195,14 @@ function closeContextOnEscape(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('click', handleWindowClick)
-  window.addEventListener('keydown', closeContextOnEscape)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('click', handleWindowClick)
-  window.removeEventListener('keydown', closeContextOnEscape)
 })
 </script>
 
 <template>
-  <div class="shortcut-grid-wrap" @click="closeContextMenu()">
+  <div class="shortcut-grid-wrap" @click="closeContextMenu()" @keydown="closeContextOnEscape">
     <span id="launcher-reorder-hint" class="visually-hidden">按 Shift 加左右方向键可调整此入口的位置。</span>
     <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
     <div

@@ -127,12 +127,25 @@ watch(compact, value => {
  drag?.draggable(!value)
  resize?.resizable(!value)
 }, { flush: 'post' })
-watch(()=>props.active&&!concealed.value,async active=>{if(!active){stopMotion();cancel()}if(active){await nextTick();if(root.value&&!root.value.closest('[inert]')&&!root.value.contains(document.activeElement))root.value.focus({preventScroll:true})}},{immediate:true})
+function focusFrame(){
+ const frame=root.value
+ if(props.active&&!concealed.value&&frame&&!frame.closest('[inert]')&&!frame.contains(document.activeElement))frame.focus({preventScroll:true})
+}
+function finishEnter(){
+ dockMotion=false
+ // A lazy window may mount after Launchpad has already restored focus to
+ // the shell. Retry at visibility, without taking focus from a control.
+ if(document.activeElement===document.body||document.activeElement?.id==='main-content')focusFrame()
+}
+watch(()=>props.active&&!concealed.value,active=>{
+ if(active)void nextTick(focusFrame)
+ else{stopMotion();cancel()}
+},{immediate:true})
 onBeforeUnmount(()=>{stopMotion();drag?.unset();resize?.unset();window.removeEventListener('resize',onResize);window.removeEventListener('blur',cancel);root.value?.removeEventListener('pointercancel',cancel,true)})
 </script>
 <template>
  <div v-if="preview" class="window-snap-preview" aria-hidden="true" :style="previewStyle"/>
- <Transition name="mac-window" appear @before-enter="dockTransition" @before-leave="dockTransition" @after-enter="dockMotion=false">
+ <Transition name="mac-window" appear @before-enter="dockTransition" @before-leave="dockTransition" @after-enter="finishEnter">
  <section v-show="!concealed" ref="root" class="window-frame" :data-panel="panelId" :class="[kind==='finder'?'finder':'tool-window',{active,maximized:isMaximized,dark,snapped:!!snap}]" :style="style" role="dialog" :aria-label="label" :aria-hidden="concealed || undefined" :inert="concealed || undefined" tabindex="-1" @pointerdown="emit('activate')" @focusin="emit('activate')" @keydown="handleKey">
   <header ref="bar" @dblclick="titleDoubleClick" class="window-title" :class="kind==='finder'?'finder-title':'tool-title'">
    <div class="traffic"><button type="button" :aria-label="kind==='finder'?'关闭 Finder':'关闭窗口'" class="close" @click="emit('close')"/><button type="button" :aria-label="kind==='finder'?'最小化 Finder':'最小化窗口'" class="minimize" @click="emit('minimize')"/><button v-if="!compact" type="button" :aria-label="(maximized?'还原':'最大化')+(kind==='finder'?' Finder':'窗口')" class="maximize" @click="maximize"/></div>

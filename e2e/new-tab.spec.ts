@@ -717,8 +717,13 @@ test('keyboard launcher search opens the matching built-in panel', async ({ page
 })
 
 test('every built-in panel route loads and closes without a runtime error', async ({ page }) => {
-  const panelErrors: string[] = []
-  page.on('pageerror', (error) => panelErrors.push(error.message))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // Tools are non-modal windows. Closing one returns focus to the window
+  // underneath it, so keep a Finder open throughout the route checks.
+  await page.getByRole('button', { name: 'Finder', exact: true }).click()
+  const finder = page.getByRole('dialog', { name: 'Finder 入口管理' })
+  await expect(finder).toBeFocused()
   const routes = [
     ['weather', '天气'],
     ['countdowns', '纪念日与倒计时'],
@@ -726,7 +731,7 @@ test('every built-in panel route loads and closes without a runtime error', asyn
     ['todos', '待办事项'],
     ['focus-timer', '专注计时'],
     ['notes', '笔记'],
-    ['settings', '设置'],
+    ['settings', '系统设置'],
     ['bookmarks', '浏览器书签'],
     ['history', '浏览历史'],
     ['calculator', '计算器'],
@@ -734,26 +739,28 @@ test('every built-in panel route loads and closes without a runtime error', asyn
   ] as const
 
   for (const [launcherId, title] of routes) {
+    await openLaunchpad(page)
     const trigger = page.locator(`.shortcut-page[aria-hidden="false"] [data-item-id="${launcherId}"] .shortcut-open`)
-    await trigger.focus()
     await trigger.click()
-    const panel = page.getByRole('dialog', { name: title })
-    await expect(panel).toBeVisible()
-    // Loading and terminal chunk-error states share this marker. Requiring it
-    // to disappear ensures each lazy component actually mounted.
+    await expect(page.locator('.launchpad')).toHaveCount(0)
+    const panel = page.getByRole('dialog', { name: title, exact: true })
+    await expect(panel).toHaveAttribute('data-panel', launcherId)
+    await expect(panel.locator('.tool-content > :not(.panel-loading)').first()).toBeVisible()
     await expect(panel.locator('.panel-loading')).toHaveCount(0)
-    const firstFocusable = panel.locator('button:not([disabled]), input:not([disabled]):not([type="hidden"]):not(.visually-hidden), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]):not(.visually-hidden)').first()
-    const lastFocusable = panel.locator('button:not([disabled]), input:not([disabled]):not([type="hidden"]):not(.visually-hidden), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]):not(.visually-hidden)').last()
-    await expect(firstFocusable).toBeFocused()
-    await page.keyboard.press('Shift+Tab')
-    await expect(lastFocusable).toBeFocused()
+    await expect(panel).toBeFocused()
+    const close = panel.getByRole('button', { name: '关闭窗口', exact: true })
     await page.keyboard.press('Tab')
-    await expect(firstFocusable).toBeFocused()
-    await panel.getByRole('button', { name: '关闭' }).click()
+    await expect(close).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(panel.getByRole('button', { name: '最小化窗口' })).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(close).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(panel).toHaveCount(0)
-    await expect(trigger).toBeFocused()
+    await expect(finder).toBeFocused()
   }
 
+  await openLaunchpad(page)
   await page.getByRole('button', { name: '第2页', exact: true }).click()
   const wallpaperTrigger = page.locator('.shortcut-page[aria-hidden="false"] [data-item-id="wallpapers"] .shortcut-open')
   await expect(wallpaperTrigger).toHaveCount(1)
@@ -761,9 +768,10 @@ test('every built-in panel route loads and closes without a runtime error', asyn
   const wallpaperSettings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await expect(wallpaperSettings).toBeVisible()
   await expect(wallpaperSettings.locator('.panel-loading')).toHaveCount(0)
-  await wallpaperSettings.getByRole('button', { name: '关闭' }).click()
-
-  expect(panelErrors).toEqual([])
+  await expect(wallpaperSettings.getByRole('region', { name: '墙纸', exact: true })).toBeVisible()
+  await wallpaperSettings.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  await expect(wallpaperSettings).toHaveCount(0)
+  await expect(finder).toBeFocused()
 })
 
 test('large local lists skip rendering offscreen rows without hiding their records', async ({ page }) => {

@@ -612,8 +612,9 @@ select { background-color: var(--ui-field); color: var(--ui-text); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  .shortcut-pages { transition-property: none; }
+  /* A positive duration creates a one-frame transition even for otherwise
+     instantaneous changes such as desktop visibility and selection fills. */
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 
 .folder-dialog { display: flex; flex-direction: column; max-height: min(84vh, 720px); }

@@ -89,7 +89,14 @@ for (const effect of ['particles', 'slide', 'trails'] as const) {
       await expect(page.locator('.page-arrow')).toHaveCount(0)
       const fullGrid = await active.boundingBox()
       const first = await pager.boundingBox()
-      await pager.getByRole('button', { name: '第2页', exact: true }).click()
+      const second = pager.getByRole('button', { name: '第2页', exact: true })
+      // The pointer is still over the Launchpad Dock icon. Its transparent
+      // magnification area must not cover the dots, even before pointerleave.
+      await expect.poll(() => second.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      })).toBe(true)
+      await second.click()
       await expect(active.locator('.shortcut-cell')).toHaveCount(1)
       await expect(page.locator('.particles-out, .particles-in, .trails-out')).toHaveCount(0)
       if (effect === 'particles') await expect(page.locator('#shortcut-particle-canvas')).toHaveCount(0)
@@ -143,6 +150,7 @@ for (const themeMode of ['light', 'dark'] as const) {
 }
 
 test('native dropdown fallback remains keyboard-accessible without the enhanced picker', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await page.addStyleTag({ content: '.select-field > .ui-select, .ui-select::picker(select) { appearance: auto !important; }' })
   await openSystemSettings(page)
@@ -158,6 +166,7 @@ test('native dropdown fallback remains keyboard-accessible without the enhanced 
 })
 
 test('forced-colors mode restores a system picker and keeps keyboard selection usable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ forcedColors: 'active' })
   await page.goto('/')
   await openSystemSettings(page)
@@ -256,7 +265,10 @@ test('action menus share keyboard navigation and restore focus on Escape', async
   const dockItem = page.getByRole('navigation', { name: '常驻 Dock' }).getByRole('button', { name: '打开日历' })
   await dockItem.focus()
   await page.keyboard.press('Shift+F10')
-  await expect(page.getByRole('menuitem', { name: '从 Dock 移除日历' })).toBeFocused()
+  const dockMenu = page.getByRole('menu', { name: '日历 的 Dock 操作' })
+  await expect(dockMenu.getByRole('menuitem', { name: '打开', exact: true })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(dockMenu.getByRole('menuitem', { name: '从 Dock 移除日历' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(dockItem).toBeFocused()
@@ -334,9 +346,18 @@ test('fine wheel input reverses without an extra page and settles the compositor
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
   await openLaunchpad(page)
-  await page.locator('.shortcut-grid-viewport').hover()
+  const grid = page.locator('.shortcut-grid-viewport')
+  await grid.hover()
+  // Keep the second delta in the same 220ms gesture even when a round trip
+  // to the test runner takes longer. Only extend a real, consumed grid event.
+  await grid.evaluate(el => {
+    window.addEventListener('wheel', event => {
+      if (event.defaultPrevented && el.contains(event.target as Node)) {
+        event.target!.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true }))
+      }
+    }, { once: true })
+  })
   await page.mouse.wheel(0, 70)
-  await page.mouse.wheel(0, 60)
   await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', '第2页')
   await page.mouse.wheel(0, -30)
   // Observe past the former idle prediction timeout as well as settling.
@@ -428,6 +449,7 @@ test('Dock spring retargets across icons and settles without leaving enlarged st
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ dockItemIds: ['weather','notes','calendar','calculator'], dockMagnification: true })))
   await page.goto('/')
+  await openLaunchpad(page)
   const dock = page.locator('.home-dock')
   const slots = dock.locator('.home-dock-entry')
   // Use stable slot centers; an animating icon can move under the mouse while
@@ -449,8 +471,9 @@ test('Dock spring retargets across icons and settles without leaving enlarged st
     return Array.from(el.querySelectorAll('.home-dock-icon')).every(icon => { const r = icon.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1 })
   })).toBe(true)
   const grid = page.locator('.shortcut-grid-viewport')
+  // The six-column Launchpad settles after its entrance animation.
+  await expect.poll(async () => (await grid.boundingBox())?.width).toBeCloseTo(6 * (72 + 18 + 98), 0)
   const gridBounds = (await grid.boundingBox())!
-  expect(gridBounds.width).toBeLessThan(1000)
   expect(Math.abs(gridBounds.x + gridBounds.width / 2 - 720)).toBeLessThan(2)
   await testInfo.attach('launcher-dock-desktop', { body: await page.screenshot(), contentType: 'image/png' })
   await page.mouse.move(720, 130)
@@ -460,12 +483,16 @@ test('Dock spring retargets across icons and settles without leaving enlarged st
 
 test('launcher sustained input retains bounded DOM and reports heap and compositor layers', async ({ page, context }, testInfo) => {
   test.setTimeout(90000)
+  // Keep the same two-column desktop track and all 9 × 80 real frames.
+  // Limit unrelated wallpaper and backdrop rasterization on software renderers.
+  await page.setViewportSize({ width: 840, height: 540 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionEffect: 'slide', dockItemIds: ['weather','notes'], dockMagnification: true })))
   await page.goto('/')
   await openLaunchpad(page)
   const grid = page.locator('.shortcut-grid-viewport')
   await expect(grid).toBeVisible()
+  await expect(grid).toHaveCSS('--grid-columns', '2')
   const cdp = await context.newCDPSession(page)
   let maxLayers = 0, layerSamples = 0, currentLayers = 0
   cdp.on('LayerTree.layerTreeDidChange', event => {
@@ -478,6 +505,7 @@ test('launcher sustained input retains bounded DOM and reports heap and composit
     async function exercise() {
       const stats = await grid.evaluate(async el => {
       let maxSlots = 0, blank = 0
+      const visited = new Set<string>()
       const intervals: number[] = [], longTasks: number[] = []
       const observer = PerformanceObserver.supportedEntryTypes.includes('longtask') ? new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => entry.duration))) : undefined
       observer?.observe({ type: 'longtask' })
@@ -487,6 +515,7 @@ test('launcher sustained input retains bounded DOM and reports heap and composit
           intervals.push(now - previous); previous = now
           const bounds = el.getBoundingClientRect()
           const slots = [...el.querySelectorAll('.shortcut-page')]
+          visited.add(el.querySelector('.shortcut-page[aria-hidden="false"]')!.getAttribute('data-page-index')!)
           maxSlots = Math.max(maxSlots, slots.length)
           if (!slots.some(slot => { const r = slot.getBoundingClientRect(); return r.left < bounds.right && r.right > bounds.left && slot.querySelector('.shortcut-cell') })) blank++
           el.dispatchEvent(new WheelEvent('wheel', { deltaX: i % 8 < 4 ? 100 : -100, bubbles: true, cancelable: true }))
@@ -496,8 +525,9 @@ test('launcher sustained input retains bounded DOM and reports heap and composit
       const sorted = [...intervals].sort((a,b) => a-b)
       longTasks.push(...(observer?.takeRecords().map(entry => entry.duration) ?? []))
       observer?.disconnect()
-      return { frames: intervals.length, p95: sorted[Math.floor((sorted.length-1)*.95)], maxFrame: sorted.at(-1), maxSlots, blank, slowFrames: intervals.filter(ms => ms > 25).length, longTasks }
+      return { frames: intervals.length, pages: visited.size, p95: sorted[Math.floor((sorted.length-1)*.95)], maxFrame: sorted.at(-1), maxSlots, blank, slowFrames: intervals.filter(ms => ms > 25).length, longTasks }
     })
+      expect(stats.pages).toBeGreaterThan(1)
       await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toHaveCount(1)
       await expect.poll(() => page.locator('.shortcut-page[aria-hidden="false"]').evaluate(el => Math.abs(el.getBoundingClientRect().left - el.closest('.shortcut-grid-viewport')!.getBoundingClientRect().left))).toBeLessThan(2)
       await cdp.send('HeapProfiler.collectGarbage')
@@ -557,7 +587,7 @@ for (const mode of ['light', 'dark'] as const) test(`launcher controls remain vi
   await expect(tools).toBeVisible()
   await expect(workspace).toBeVisible()
   const search = tools.getByRole('button', { name: '打开 Spotlight' })
-  await search.focus()
+  await workspace.press('Tab')
   await expect(search).toBeFocused()
   await expect(search).toHaveCSS('outline-style', 'solid')
   const label = page.locator('.shortcut-page[aria-hidden="false"] .shortcut-name').first()
@@ -567,7 +597,11 @@ for (const mode of ['light', 'dark'] as const) test(`launcher controls remain vi
 
 test('launcher moves the outgoing page continuously and stays still for partial wheel input', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionEffect: 'slide', pageTransitionMs: 320 })))
+  // Use a longer configurable slide to resolve the intermediate positions
+  // even on low-refresh software renderers. Exercise normal speed in the burst test.
+  const duration = 1200
+  await page.setViewportSize({ width: 840, height: 540 })
+  await page.addInitScript(pageTransitionMs => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionEffect: 'slide', pageTransitionMs })), duration)
   await page.goto('/')
   await openLaunchpad(page)
   const grid = page.locator('.shortcut-grid-viewport')
@@ -582,20 +616,24 @@ test('launcher moves the outgoing page continuously and stays still for partial 
   expect((await active().boundingBox())!.x).toBeCloseTo(start!.x, 1)
   // Capture the outgoing page position before the input, through actual rAF
   // samples until the outgoing page has crossed the viewport.
-  await grid.evaluate(el => {
+  await grid.evaluate((el, duration) => {
     const first = el.querySelector<HTMLElement>('.shortcut-page[aria-hidden="false"]')!
     const samples: { t: number; x: number; width: number }[] = []
     const state = { samples, done: false }
     ;(el as HTMLElement & { motion?: typeof state }).motion = state
-    const began = performance.now()
-    function frame(t: number) {
-      const r = first.getBoundingClientRect()
-      samples.push({ t, x: (r.left - el.getBoundingClientRect().left) / r.width, width: r.width })
-      if (t - began < 650) requestAnimationFrame(frame)
-      else state.done = true
-    }
-    requestAnimationFrame(frame)
-  })
+    // Start on delivery, before the wheel bubbles up to Launchpad. Driver
+    // latency before the event is not part of the page's trajectory.
+    el.addEventListener('wheel', () => {
+      const began = performance.now()
+      function frame(t: number) {
+        const r = first.getBoundingClientRect()
+        samples.push({ t, x: (r.left - el.getBoundingClientRect().left) / r.width, width: r.width })
+        if (t - began < duration + 330) requestAnimationFrame(frame)
+        else state.done = true
+      }
+      frame(began)
+    }, { once: true })
+  }, duration)
   await page.mouse.wheel(0, 100)
   await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', '第2页')
   await expect.poll(() => grid.evaluate(el => (el as HTMLElement & { motion?: { done: boolean } }).motion?.done)).toBe(true)
@@ -605,6 +643,7 @@ test('launcher moves the outgoing page continuously and stays still for partial 
   const intervals = samples.slice(1).map((sample,i) => sample.t - samples[i]!.t).sort((a,b) => a-b)
   console.log('Launcher trajectory', JSON.stringify({ total: samples.length, intermediate: during.length, p95Ms: intervals[Math.floor((intervals.length-1)*.95)], maxMs: intervals.at(-1), start: samples[0]?.x, end: samples.at(-1)?.x }))
   expect(samples.every(sample => sample.width > 0)).toBe(true)
+  expect(samples[0]!.x).toBeCloseTo(0, 2)
   expect(samples.at(-1)!.x).toBeCloseTo(-1, 2)
   expect(during.length).toBeGreaterThanOrEqual(3)
   for (let i=1; i<during.length; i++) expect(during[i]!.x-during[i-1]!.x).toBeLessThanOrEqual(.02)
@@ -678,8 +717,8 @@ test('first-row hover and keyboard focus are not clipped by the launcher viewpor
   await expect.poll(async () => (await measure()).visible).toBe(true)
   // Outer clip still masks the adjacent pages horizontally.
   const clip = await viewport.evaluate(el => getComputedStyle(el).clipPath)
-  expect(clip).toMatch(/^inset\(-30px 0px/)
-  await page.mouse.move(10, 10)
+  expect(clip).toBe('inset(-25px 0px)')
+  await viewport.hover()
   await page.mouse.wheel(0, 100)
   await expect(page.locator('.page-dot[aria-current="page"]')).toHaveAttribute('aria-label', '第2页')
   await expect.poll(() => viewport.locator('.shortcut-page[aria-hidden="false"]').evaluate(el => Math.abs(el.getBoundingClientRect().left - el.closest('.shortcut-grid-viewport')!.getBoundingClientRect().left))).toBeLessThan(2)
@@ -692,7 +731,8 @@ test.describe('touch launcher with 500 shortcuts', () => {
     test.skip(browserName !== 'chromium', 'Uses CDP touch input')
     await page.addInitScript(() => {
       localStorage.setItem('inftab.preferences.v1', JSON.stringify({
-        columns: 3, rows: 1, hiddenLauncherIds: ['habits','history'], pageTransitionEffect: 'slide', dockItemIds: ['notes'], dockMagnification: false,
+        // Eight visible tools plus 500 sites occupy 169 full pages and one last cell.
+        columns: 3, rows: 1, hiddenLauncherIds: ['countdowns','habits','history'], pageTransitionEffect: 'slide', dockItemIds: ['notes'], dockMagnification: false,
       }))
       localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(Array.from({ length: 500 }, (_, i) => ({
         id: 'grid-' + i, title: 'Site ' + i, url: 'https://example.com/' + i, color: '#467d68', mark: 'S',
@@ -717,7 +757,11 @@ test.describe('touch launcher with 500 shortcuts', () => {
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
     }
     const start = await source.evaluate(point)
-    const target = await page.locator('[data-dock-item-id="notes"]').evaluate(point)
+    // Drop unambiguously before Notes, away from the insertion midpoint.
+    const target = await page.locator('[data-dock-item-id="notes"]').evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return { x: rect.left + rect.width / 4, y: rect.top + rect.height / 2 }
+    })
     const cdp = await context.newCDPSession(page)
     try {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })

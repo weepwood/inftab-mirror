@@ -18,9 +18,9 @@ function setup(preview = ref()) {
   wrapper = mount(DesktopShell,{attachTo:document.body,props:{items,workspaces,workspaceId:'default'},global:{provide:{[dockPreview]:preview}}})
   return wrapper
 }
-function mouseDrag(element: Element) {
+function mouseDrag(element: Element, button = 0) {
   return (type:string,x=870,y=2) => element.dispatchEvent(Object.assign(
-    new Event(type,{bubbles:true,cancelable:true}), {pointerId:1,pointerType:'mouse',button:0,buttons:1,clientX:x,clientY:y},
+    new Event(type,{bubbles:true,cancelable:true}), {pointerId:1,pointerType:'mouse',button,buttons:button===2?2:1,clientX:x,clientY:y},
   ))
 }
 afterEach(() => {
@@ -121,6 +121,41 @@ it('returns a rejected move, interrupts it on re-grab and never commits a cancel
   pointer('pointerup')
   first.element.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}))
   expect(shell.emitted('open')).toHaveLength(1)
+})
+
+it.each([false, true])('snaps a single icon from the right but translates a group rigidly after Escape (group=%s)', async group => {
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1258)
+  vi.stubGlobal('CSS', { escape: (id:string) => id })
+  const shell = setup()
+  await shell.setProps({layout:{version:1,snap:true,positions:{a:{x:0,y:0},b:{x:96,y:0},folder:{x:384,y:0}}}})
+  const first = shell.get<HTMLElement>('[data-item-id="a"]')
+  const second = shell.get<HTMLElement>('[data-item-id="b"]')
+  if (group) {
+    await first.trigger('click',{ctrlKey:true})
+    await second.trigger('click',{ctrlKey:true})
+  }
+  const pointer = mouseDrag(first.element, 2)
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  function preview() {
+    pointer('pointerdown',52,82)
+    now += 210
+    pointer('pointermove',52,274)
+    expect(first.element.style.transform).toBe('translate(0px,192px)')
+    expect(second.element.style.transform).toBe(group ? 'translate(96px,192px)' : '')
+    expect(shell.emitted('layout')).toBeUndefined()
+  }
+  preview()
+  window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
+  pointer('pointerup',52,274)
+  expect(first.element.style.transform).toBe('')
+  expect(second.element.style.transform).toBe('')
+  preview()
+  pointer('pointerup',52,274)
+  expect(shell.emitted('layout')).toHaveLength(1)
+  expect(shell.emitted('layout')![0]![0]).toMatchObject({positions:{
+    a:{x:group ? 0 : 10,y:192}, b:{x:96,y:group ? 192 : 0}, folder:{x:384,y:0},
+  }})
 })
 
 it('returns the whole selection on collision and preserves its offsets on a subsequent move', async () => {

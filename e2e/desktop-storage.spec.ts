@@ -51,10 +51,13 @@ for(const direction of ['完成写入','回退事务','conflict'] as const){
    }
   })
   await finder.getByRole('combobox',{name:'移动到文件夹'}).selectOption('intent-folder')
-  await expect(page.getByRole('alert').filter({hasText:'部分数据写入失败'})).toBeVisible()
-  const recovery=page.getByRole('region',{name:'桌面事务恢复'})
+  const recovery=page.getByRole('alertdialog',{name:'桌面事务恢复'})
   await expect(recovery).toBeVisible()
-  await page.locator('.storage-error-toast .storage-error-export').click({trial:true})
+  await expect(recovery.getByRole('alert')).toContainText('部分数据写入失败')
+  await expect(recovery).toHaveAttribute('aria-modal','true')
+  await expect(recovery).toBeFocused()
+  await expect(page.locator('.storage-error-toast')).toHaveAttribute('inert','')
+  await recovery.getByRole('button',{name:'导出备份'}).click({trial:true})
   await info.attach('transaction-recovery-'+direction,{body:await page.screenshot({animations:'disabled'}),contentType:'image/png'})
   if(direction==='conflict'){
    await page.evaluate(()=>{
@@ -64,6 +67,7 @@ for(const direction of ['完成写入','回退事务','conflict'] as const){
   }
   await page.reload()
   await expect(recovery).toBeVisible()
+  await expect(recovery).toBeFocused()
   if(direction==='conflict'){
    await expect(recovery.getByRole('button',{name:'完成写入'})).toBeDisabled()
    await expect(recovery.getByRole('button',{name:'回退事务'})).toBeDisabled()
@@ -104,5 +108,5 @@ test('desktop intent write failure prevents all launcher mutations',async({page}
  await expect(page.getByRole('alert').filter({hasText:'Injected intent write failure'})).toBeVisible()
  await expect(finder.locator('[data-finder-id="abort-link"]')).toBeVisible()
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.folders.v1')??'[]')[0]?.shortcutIds)).toEqual([])
- await expect(page.getByRole('region',{name:'桌面事务恢复'})).toHaveCount(0)
+ await expect(page.getByRole('alertdialog',{name:'桌面事务恢复'})).toHaveCount(0)
 })

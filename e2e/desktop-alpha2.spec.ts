@@ -1,5 +1,12 @@
 import { openSystemSettings, openLaunchpad } from './shell'
-import {test,expect} from '@playwright/test'
+import {test,expect,type Page} from '@playwright/test'
+
+// Minimized Finder windows have their own Dock buttons, named after the
+// current location. The permanent Finder button activates the latest window.
+function dockWindow(page:Page,title:string){
+ return page.getByRole('navigation',{name:'常驻 Dock'}).getByRole('button',{name:'显示'+title,exact:true})
+}
+
 for(const themeMode of ['light','dark']){
 test('Finder folder membership and window controls '+themeMode,async({page},info)=>{
  await page.setViewportSize({width:1280,height:900})
@@ -35,7 +42,7 @@ test('Finder folder membership and window controls '+themeMode,async({page},info
  await page.screenshot({path:'test-results/finder-'+themeMode+'.png'})
  await finder.getByRole('button',{name:'最小化 Finder'}).click()
  await expect(finder).toBeHidden()
- await page.getByRole('button',{name:'恢复 Finder'}).click()
+ await dockWindow(page,'Alpha folder').click()
  await expect(finder).toBeVisible()
  await finder.locator('.finder-items button').filter({hasText:'Alpha link'}).click()
  await finder.getByRole('combobox',{name:'移动到文件夹'}).selectOption('__root')
@@ -137,9 +144,12 @@ test('independent Finder windows restore from overview and preserve navigation',
  const windows=page.getByRole('dialog',{name:'Finder 入口管理'})
  await expect(windows).toHaveCount(1)
  await windows.first().getByRole('button',{name:'最小化 Finder'}).click()
- await page.getByRole('button',{name:'Finder',exact:true}).click()
+ await expect(dockWindow(page,'Window folder')).toBeVisible()
+ await page.locator('[data-menu="文件"]').click()
+ await page.getByRole('menuitem',{name:'打开 Finder',exact:true}).click()
  await expect(windows).toHaveCount(1)
- await page.getByRole('button',{name:'恢复 Finder'}).click()
+ await expect(windows.locator('.finder-title strong')).toHaveText('主页')
+ await dockWindow(page,'Window folder').click()
  await expect(windows).toHaveCount(2)
  await page.locator('.mission-control-trigger').click()
  const overview=page.getByRole('dialog',{name:'Mission Control'})
@@ -184,7 +194,7 @@ test('desktop tool windows share lifecycle without replacing Finder',async({page
  await expect.poll(async()=>(await todos.boundingBox())!.width).toBe(640)
  await todos.getByRole('button',{name:'最小化窗口'}).click()
  await expect(todos).toBeHidden()
- await page.getByRole('button',{name:'恢复 待办事项'}).click()
+ await dockWindow(page,'待办事项').click()
  await expect(todos).toBeVisible()
  await todos.getByRole('button',{name:'最大化窗口'}).click()
  await expect(todos).toHaveClass(/maximized/)
@@ -370,10 +380,10 @@ test('desktop session restores valid windows and minimized state after reload',a
  const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
  await expect(finder).toBeVisible()
  await finder.getByRole('button',{name:'最小化 Finder'}).click()
- await expect(page.getByRole('button',{name:'恢复 Finder'})).toBeVisible()
+ await expect(dockWindow(page,'主页')).toBeVisible()
  await page.reload()
- await expect(page.getByRole('button',{name:'恢复 Finder'})).toBeVisible()
- await page.getByRole('button',{name:'恢复 Finder'}).click()
+ await expect(dockWindow(page,'主页')).toBeVisible()
+ await dockWindow(page,'主页').click()
  await expect(finder).toBeVisible()
 })
 test('Finder roving focus supports keyboard range selection',async({page})=>{
@@ -863,6 +873,9 @@ test('desktop left click opens once, right click menu and long-right drag are di
  await tool.getByRole('button',{name:'关闭窗口'}).click()
  await expect.poll(saved).toEqual(initial)
  const box=(await link.boundingBox())!
+ // Single icons snap to the 96px grid anchored at the surface's right edge.
+ // A saved x=0 may predate that grid. Use the actual scrollport, including any scrollbar.
+ const leftmost=await link.evaluate(el=>el.closest('.desktop-surface')!.clientWidth % el.getBoundingClientRect().width)
  await page.mouse.move(box.x+40,box.y+40)
  await page.mouse.down()
  await page.mouse.move(box.x+40,box.y+232,{steps:8})
@@ -873,7 +886,7 @@ test('desktop left click opens once, right click menu and long-right drag are di
  const menu=page.locator('.desktop-menu')
  await expect(menu.getByRole('menuitem',{name:'打开',exact:true})).toBeFocused()
  await page.keyboard.press('ArrowDown')
- await expect(menu.getByRole('menuitem',{name:'新建文件夹'})).toBeFocused()
+ await expect(menu.getByRole('menuitem',{name:'固定到 Dock',exact:true})).toBeFocused()
  await page.keyboard.press('Escape')
  await expect(menu).toHaveCount(0)
  await expect(link).toBeFocused()
@@ -883,7 +896,7 @@ test('desktop left click opens once, right click menu and long-right drag are di
  await page.mouse.move(box.x+40,box.y+232,{steps:8})
  await expect.poll(saved).toEqual(initial)
  await page.mouse.up({button:'right'})
- await expect.poll(async()=> (await saved())['click-link']).toEqual({x:0,y:192})
+ await expect.poll(async()=> (await saved())['click-link']).toEqual({x:leftmost,y:192})
  await expect(menu).toHaveCount(0)
  await expect.poll(opens).toHaveLength(1)
  await link.click()
@@ -918,11 +931,15 @@ test('desktop group moves do not displace unrelated icons and cancellation does 
   await page.mouse.move(box.x+40,box.y+40)
   await page.mouse.down({button:'right'});await page.waitForTimeout(210)
   await page.mouse.move(box.x+40,box.y+232,{steps:8})
+  await expect(a).toHaveCSS('transform','matrix(1, 0, 0, 1, 0, 192)')
+  await expect(b).toHaveCSS('transform','matrix(1, 0, 0, 1, 96, 192)')
  }
  await start()
  await page.keyboard.press('Escape')
  await page.mouse.up({button:'right'})
  await expect.poll(read).toEqual(initial)
+ // Escape animates both previews back. The old coordinates miss during that return.
+ await expect.poll(rendered).toEqual(baseline)
  await start()
  await page.mouse.up({button:'right'})
  await expect.poll(read).toMatchObject({weather:{x:0,y:192},calculator:{x:96,y:192},notes:{x:384,y:0}})
@@ -1245,7 +1262,7 @@ test('window snap can be cancelled, dragged out and maximized at the top edge',a
  await expect.poll(()=>finder.boundingBox()).toEqual(restored)
  await finder.getByRole('button',{name:'最小化 Finder'}).click()
  await expect(finder).toBeHidden()
- await page.getByRole('button',{name:'恢复 Finder'}).click()
+ await dockWindow(page,'主页').click()
  await expect(finder).toBeVisible()
  await expect.poll(()=>finder.boundingBox()).toEqual(restored)
 })
@@ -1264,7 +1281,7 @@ test('window motion remains reversible during rapid minimize and restore',async(
   await finder.getByRole('button',{name:'最小化 Finder'}).click()
   await expect(finder).toHaveAttribute('inert','')
   await expect(finder).toHaveCSS('--window-end-scale','.09')
-  await page.getByRole('button',{name:'恢复 Finder'}).click()
+  await dockWindow(page,'主页').click()
   await expect(finder).not.toHaveAttribute('inert','')
   await expect(finder).toBeVisible()
  }
@@ -1274,7 +1291,7 @@ test('window motion remains reversible during rapid minimize and restore',async(
  await page.emulateMedia({reducedMotion:'reduce'})
  await finder.getByRole('button',{name:'最小化 Finder'}).click()
  await expect(finder).toBeHidden()
- await page.getByRole('button',{name:'恢复 Finder'}).click()
+ await dockWindow(page,'主页').click()
  await expect(finder).toBeVisible()
  await expect.poll(()=>finder.boundingBox()).toEqual(initial)
  await expect.poll(()=>finder.evaluate(el=>Math.max(...getComputedStyle(el).transitionDuration.split(',').map(value=>parseFloat(value)*(value.trim().endsWith('ms')?0.001:1))))).toBeLessThanOrEqual(.00001)
@@ -1426,27 +1443,46 @@ for(const [width,height,theme] of [[1440,900,'light'],[1280,800,'dark'],[360,740
   await expect(page.locator('.desktop-icon[data-item-id="visual-link"]')).toBeVisible()
   await expect(page.locator('.home-dock')).toBeVisible()
   const dock=page.locator('.home-dock'),workspace=page.locator('.home-workspace-trigger')
-  await expect(dock.locator('.home-dock-item')).toHaveCount(7)
+  await expect(dock.locator('[data-system]')).toHaveCount(2)
+  await expect(dock.locator('[data-dock-item-id]')).toHaveCount(7)
+  await expect(dock.locator('.home-dock-item')).toHaveCount(9)
   const long=page.locator('.desktop-icon[data-item-id="visual-link"]')
   const label=long.locator('.desktop-label')
   const metrics=await long.evaluate(el=>{
    const label=el.querySelector('.desktop-label')!,symbol=el.querySelector('.desktop-symbol')!,r=el.getBoundingClientRect(),l=label.getBoundingClientRect(),icon=symbol.getBoundingClientRect(),style=getComputedStyle(label)
-   const [red,green,blue,alpha]=style.backgroundColor.match(/[\d.]+/g)!.map(Number)
-   const lum=[red!,green!,blue!].map(v=>(v*alpha!+255*(1-alpha!))/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i]!,0)
-   return {contrast:1.05/(lum+.05),height:r.height,width:r.width,inside:l.bottom<=r.bottom+1,iconBeforeLabel:icon.bottom<=l.top,lines:l.height/parseFloat(style.lineHeight),labelFits:label.scrollHeight<=label.clientHeight+1}
+   return {height:r.height,width:r.width,inside:l.bottom<=r.bottom+1,iconBeforeLabel:icon.bottom<=l.top,lines:l.height/parseFloat(style.lineHeight),labelFits:label.scrollHeight<=label.clientHeight+1}
   })
-  expect(metrics.contrast).toBeGreaterThanOrEqual(4.5)
+  // Unselected labels use a dark text shadow on the wallpaper. Selection
+  // replaces that treatment with an opaque fill. Check both color pairs.
+  const contrast=(selected:boolean)=>label.evaluate((el,selected)=>{
+   const style=getComputedStyle(el)
+   const rgb=(color:string)=>{
+    const [r,g,b,alpha=1]=color.match(/rgba?\([^)]+\)/)![0].match(/[\d.]+/g)!.map(Number)
+    return [r,g,b].map(c=>(c!*alpha+255*(1-alpha))/255)
+   }
+   const luminance=(value:string)=>rgb(value).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+    .reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i]!,0)
+   return (luminance(style.color)+.05)/(luminance(selected?style.backgroundColor:style.textShadow)+.05)
+  },selected)
+  expect(await contrast(false)).toBeGreaterThanOrEqual(4.5)
+  await long.press('Space')
+  await expect(long).toHaveAttribute('aria-pressed','true')
+  expect(await contrast(true)).toBeGreaterThanOrEqual(4.5)
+  await long.press('Space')
+  await expect(long).toHaveAttribute('aria-pressed','false')
   expect(metrics.width).toBe(96);expect(metrics.height).toBe(96)
   expect(metrics.inside&&metrics.iconBeforeLabel&&metrics.labelFits).toBe(true)
   expect(metrics.lines).toBeGreaterThan(1.9)
   await expect(page.locator('.menu-bar [data-menu=Inftab]')).toBeVisible()
   if(width===360){
-   const bounds=await dock.evaluate(el=>{
-    const tray=getComputedStyle(el,'::before'),r=el.getBoundingClientRect(),items=[...el.querySelectorAll('.home-dock-icon')].map(i=>i.getBoundingClientRect())
-    return {left:r.left+parseFloat(tray.left),right:r.right-parseFloat(tray.right),first:items[0]!.left,last:items.at(-1)!.right,bottom:r.bottom}
-   })
-   expect(bounds.first).toBeGreaterThanOrEqual(bounds.left-1)
-   expect(bounds.last).toBeLessThanOrEqual(bounds.right+1)
+   const track=dock.locator('.home-dock-track')
+   const icons=track.locator('.home-dock-icon')
+   expect(await track.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true)
+   await expect(icons.first()).toBeInViewport({ratio:.99})
+   await icons.last().scrollIntoViewIfNeeded()
+   await expect(icons.last()).toBeInViewport({ratio:.99})
+   await icons.first().scrollIntoViewIfNeeded()
+   await expect(icons.first()).toBeInViewport({ratio:.99})
    expect((await workspace.boundingBox())!.y).toBeLessThan((await dock.boundingBox())!.y)
   }
   await page.screenshot({path:info.outputPath('desktop-composition.png'),animations:'disabled'})
@@ -1484,7 +1520,7 @@ for(const theme of ['light','dark']){
   await page.getByRole('button',{name:'打开 Spotlight'}).click()
   const search=page.getByRole('combobox',{name:'Spotlight 搜索'})
   await search.fill('习惯')
-  const spotlight=page.locator('.spotlight-icon[data-action="habits"]')
+  const spotlight=page.getByRole('listbox',{name:'搜索结果'}).locator('.spotlight-icon[data-action="habits"]')
   await expect(spotlight).toBeVisible()
   expect(await spotlight.evaluate(material)).toEqual(expected)
   await expect(spotlight.locator('svg')).toHaveClass(/lucide-calendar-check/)

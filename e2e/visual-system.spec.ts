@@ -1,7 +1,7 @@
 import { openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 
-test('palette is persistent, applies to Spotlight and preserves keyboard focus', async ({ page }) => {
+test('palette persists while Spotlight uses the shell colors and restores keyboard focus', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await openSystemSettings(page)
@@ -16,13 +16,15 @@ test('palette is persistent, applies to Spotlight and preserves keyboard focus',
   const dialog = page.getByRole('dialog', { name: 'Spotlight' })
   const search = dialog.getByRole('combobox', { name: 'Spotlight 搜索' })
   await expect(search).toBeFocused()
-  await expect(dialog).toHaveCSS('color', 'rgb(41, 41, 69)')
+  await expect(page.locator('html')).toHaveCSS('--ui-text', '#292945')
+  await expect(dialog).toHaveCSS('color', 'rgb(36, 36, 38)')
   await search.fill('dark')
   await search.press('Enter')
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('.home')).toHaveClass(/theme-dark/)
   await trigger.click()
-  await expect(dialog).toHaveCSS('color', 'rgb(236, 235, 250)')
+  await expect(page.locator('html')).toHaveAttribute('data-theme-palette', 'indigo')
+  await expect(dialog).toHaveCSS('color', 'rgb(241, 241, 244)')
   await dialog.getByRole('combobox', { name: 'Spotlight 搜索' }).press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()

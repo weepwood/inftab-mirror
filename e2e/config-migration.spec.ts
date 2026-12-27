@@ -5,7 +5,12 @@ test('selective migration preserves entries and creates a recovery point', async
     if (!localStorage.getItem('inftab.shortcuts.v1')) localStorage.setItem('inftab.shortcuts.v1', JSON.stringify([{id:'migration-local',title:'Local entry',url:'https://local.example/',color:'#abc',mark:'L'}]))
   })
   await page.goto('/')
-  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.shortcuts.v1')??'[]').map((item:{id:string})=>item.id))).toEqual(['migration-local'])
+  // The init script seeds storage synchronously. Wait for the shell to render
+  // that entry before taking the baseline, without retrying an incorrect value.
+  await page.locator('.desktop-icon[data-item-id="migration-local"]').waitFor()
+  const shortcutIds = () => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('inftab.shortcuts.v1') ?? '[]').map((item: { id: string }) => item.id))
+  expect(await shortcutIds()).toEqual(['migration-local'])
   const backup = {format:'inftab-workspace',version:1,exportedAt:'',preferences:{engine:'baidu',mode:'html',wallpaper:'wallpapers/forest.webp',customWallpaper:'',shade:.24,iconSize:72,columns:6,showNames:true,iconRadius:22,themePalette:'sand'},shortcuts:[],folders:[],launcherOrder:[],todos:[],notes:[],activeNoteId:'',weatherCity:'上海'}
   await openSystemSettings(page)
   const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
@@ -19,7 +24,9 @@ test('selective migration preserves entries and creates a recovery point', async
   await migration.getByRole('button',{name:'执行选择性迁移'}).click()
   await expect(migration.getByRole('status')).toContainText('迁移完成')
   await expect(page.locator('html')).toHaveAttribute('data-theme-palette','sand')
-  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.shortcuts.v1')??'[]').map((item:{id:string})=>item.id))).toEqual(['migration-local'])
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').themePalette)).toBe('sand')
+  expect(await shortcutIds()).toEqual(['migration-local'])
   await expect.poll(()=>page.evaluate(()=>new Promise<boolean>((resolve,reject)=>{
     const request = indexedDB.open('inftab-backup-history')
     request.onerror=()=>reject(request.error)

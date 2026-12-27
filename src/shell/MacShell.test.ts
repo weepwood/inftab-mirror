@@ -533,6 +533,136 @@ it('preserves the original focus and keeps Launchpad inert during a Spotlight sh
   expect(app.get('.desktop-layer').attributes('inert')).toBeDefined()
 })
 
+it('routes wheel input from the Launchpad grid, preserves vertical overflow and follows page dots', async () => {
+  localStorage.setItem(preferences, JSON.stringify({ columns: 2, rows: 1, pageTransitionMs: 0 }))
+  await start()
+  await app.get(pad).trigger('click')
+  await loaded('.page-dot')
+  const pages = app.get<HTMLElement>('.launchpad-pages').element
+  const grid = app.get('.shortcut-grid-viewport').element
+  const wheel = (deltaY: number, deltaX = 0) => {
+    const event = new WheelEvent('wheel', { deltaY, deltaX, bubbles: true, cancelable: true })
+    grid.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const current = () => app.get('.page-dot[aria-current=page]').attributes('aria-label')
+  expect(wheel(70)).toBe(true)
+  expect(wheel(60)).toBe(true)
+  await nextTick()
+  expect(current()).toBe('第2页')
+  expect(wheel(-30)).toBe(true)
+  await nextTick()
+  expect(current()).toBe('第2页')
+  Object.defineProperties(pages, { clientHeight: { value: 100 }, scrollHeight: { value: 200 } })
+  expect(wheel(100)).toBe(false)
+  await nextTick()
+  expect(current()).toBe('第2页')
+  expect(wheel(0, -100)).toBe(true)
+  await nextTick()
+  expect(current()).toBe('第1页')
+  await app.get('.page-dot[aria-label="第2页"]').trigger('click')
+  expect(current()).toBe('第2页')
+  expect(app.get('.shortcut-page[aria-hidden=false]').attributes('data-page-index')).toBe('1')
+})
+
+it('wraps a three-column Launchpad from its one-site final page and restores the same focus slot', async () => {
+  vi.stubGlobal('innerWidth', 390)
+  localStorage.setItem(preferences, JSON.stringify({
+    columns: 3, rows: 1, pageTransitionMs: 0, hiddenLauncherIds: ['countdowns', 'habits', 'history'],
+  }))
+  localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(Array.from({ length: 500 }, (_, i) => ({
+    id: 'grid-' + i, title: 'Site ' + i, url: 'https://example.com/' + i, color: '#467d68', mark: 'S',
+  }))))
+  await start()
+  await app.get(pad).trigger('click')
+  await loaded('.page-dot[aria-label="第170页"]')
+  await app.get('.page-dot[aria-label="第170页"]').trigger('click')
+  const active = '.shortcut-page[aria-hidden=false]'
+  expect(app.findAll(active + ' .shortcut-cell').map(cell => cell.attributes('data-item-id'))).toEqual(['grid-499'])
+  const last = app.get<HTMLButtonElement>(active + ' .shortcut-open')
+  last.element.focus()
+  await last.trigger('keydown', { key: 'ArrowRight' })
+  await nextTick()
+  expect(app.get(active).attributes('data-page-index')).toBe('0')
+  expect(app.findAll('.shortcut-page[inert]')).toHaveLength(2)
+  expect(document.activeElement).toBe(app.get(active + ' [data-item-id="weather"] .shortcut-open').element)
+})
+
+it('closes only the shortcut menu on Escape and keeps its opener on the active Launchpad page', async () => {
+  await start()
+  await app.get(pad).trigger('click')
+  const selector = '.shortcut-page[aria-hidden="false"] [data-item-id="jd"] .shortcut-open'
+  await loaded(selector)
+  const opener = app.get<HTMLButtonElement>(selector)
+  opener.element.focus()
+  await opener.trigger('keydown', { key: 'F10', shiftKey: true })
+  await loaded('.shortcut-context-menu [role=menuitem]')
+  expect(document.activeElement).toBe(app.get('.shortcut-context-menu [role=menuitem]').element)
+  await app.get('.shortcut-context-menu [role=menuitem]').trigger('keydown', { key: 'Escape' })
+  await flushPromises()
+  expect(app.find('.shortcut-context-menu').exists()).toBe(false)
+  expect(app.get(selector).element).toBe(opener.element)
+  expect(document.activeElement).toBe(opener.element)
+  await opener.trigger('keydown', { key: 'Escape' })
+  expect(app.find('.launchpad').exists()).toBe(false)
+})
+
+it.each(['Space button', 'F3', 'tool'])('hands off focus after Launchpad leaves via %s', async destination => {
+  // Load DesktopWindows first so a slow first import cannot mask the race.
+  sessionStorage.setItem(session, JSON.stringify({ windows: [{ workspaceId: 'default', spaceId: 'default' }] }))
+  vi.stubEnv('VITEST', '') // Exercise the production Launchpad leave hook.
+  try {
+    app = mount(MacShell, { attachTo: document.body, global: { stubs: { transition: false } } })
+  } finally { vi.unstubAllEnvs() }
+  await loaded('.finder.active')
+  await loaded(pad)
+  const opener = app.get<HTMLButtonElement>(pad)
+  opener.element.focus()
+  await opener.trigger('click')
+  await loaded('.launchpad:not(.launchpad-enter-active) .shortcut-open')
+  const space = app.get<HTMLButtonElement>('.mission-control-trigger')
+  if (destination === 'Space button') {
+    space.element.focus()
+    await space.trigger('click')
+  } else if (destination === 'F3') key('F3')
+  else await app.get('.launchpad [data-item-id="todos"] .shortcut-open').trigger('click')
+
+  await loaded('.desktop-layer:not([inert])')
+  expect(app.find('.launchpad').exists()).toBe(false)
+  const target = destination === 'tool' ? '.tool-window.active' : '.mission-space.is-active .mission-space-card'
+  await loaded(target)
+  expect(document.activeElement).toBe(app.get(target).element)
+  if (destination === 'Space button') {
+    await app.get(target).trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(document.activeElement).toBe(space.element)
+  }
+})
+
+it('recovers window focus when the first tool mounts after Launchpad and cannot focus during entry', async () => {
+  app = mount(MacShell, { attachTo: document.body, global: { stubs: { transition: false } } })
+  await loaded(finder)
+  await app.get(finder).trigger('click')
+  await loaded('.finder.active')
+  await app.get(pad).trigger('click')
+  await loaded('.launchpad .shortcut-open')
+  // A cold ToolWindow import can finish after the Launchpad leave hook.
+  // Model a browser declining focus until the entering window is visible.
+  const focus = HTMLElement.prototype.focus
+  let refused = false
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options) {
+    if (this.matches('.tool-window.mac-window-enter-active')) { refused = true; return }
+    focus.call(this, options)
+  })
+  await app.get('.launchpad [data-item-id="todos"] .shortcut-open').trigger('click')
+  await loaded('.tool-window.active:not(.mac-window-enter-active)')
+  expect(refused).toBe(true)
+  expect(document.activeElement).toBe(app.get('.tool-window.active').element)
+  await app.get('.tool-window .close').trigger('click')
+  await nextTick()
+  expect(document.activeElement).toBe(app.get('.finder.active').element)
+})
+
 it('isolates Mission Control, returns focus to the opener and keeps Finder browsing independent of its Space', async () => {
   localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
     { id: 'default', name: '主页', itemIds: [] }, { id: 'work', name: '工作', itemIds: [] },

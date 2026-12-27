@@ -464,7 +464,8 @@
   box-shadow: 0 4px 10px #0003, 0 1px 3px #0002, inset 0 1px 1px #ffffff61;
 }
 .launchpad .shortcut-icon:has(.folder-preview-grid) { background: #e7ebf477 !important; }
-.launchpad .page-dots { flex: none; margin: 10px auto; gap: 0; height: 26px; }
+/* Leave room for a magnified 62px Dock icon (1.65×) above the tray. */
+.launchpad .page-dots { flex: none; margin: 10px auto 32px; gap: 0; height: 26px; }
 .launchpad .page-dot { width: 20px; }
 .launchpad .page-dot::after { width: 8px; height: 8px; background: #ffffff80; box-shadow: 0 1px 3px #0003; }
 .launchpad .page-dot:is(:hover,.active)::after { background: white; }
@@ -761,9 +762,10 @@
   .mac-shell :is(.desktop-symbol,.shortcut-icon,.home-dock-icon,.spotlight-icon)[data-action="settings"]>svg { width: 61%; height: 61%; }
 }
 
-/* Leave only the visible Dock interactive until the pointer actually enters it. */
+/* The track's transparent top padding accommodates lifted icons and labels.
+   Keep it click-through even while the pointer leaves a magnified Dock. */
 .home-dock { pointer-events: none; }
-.home-dock-track { pointer-events: auto; }
+.home-dock::before, .home-dock-entry, .compact .home-dock-track { pointer-events: auto; }
 .home-dock:not(:hover,:focus-within,.is-magnifying,.dock-dragging) .home-dock-track {
   clip-path: inset(calc(100% - var(--dock-item-size) - 22px) calc(var(--dock-pad) - 10px) 0);
 }

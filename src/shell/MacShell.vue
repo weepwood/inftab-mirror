@@ -209,8 +209,10 @@ const [, finishShortcutClose] = trackOverlay(shortcutDialog)
 const [confirmPresent, finishConfirmLeave] = trackOverlay(pendingDestructiveAction)
 const launchpadPresent = ref(Boolean(launchpadOpen.value))
 let launchpadTrigger: Element | null = null
+let pendingOverview = false
 watch(launchpadOpen, value => {
   if (value) {
+    pendingOverview = false
     launchpadTrigger = document.activeElement
     launchpadPresent.value = true
   } else if (!launchpadTransitionCss) launchpadPresent.value = false
@@ -220,6 +222,11 @@ function finishLaunchpadLeave() {
   launchpadPresent.value = false
   const trigger = launchpadTrigger
   launchpadTrigger = null
+  if (pendingOverview) {
+    pendingOverview = false
+    if (!desktopBlocked.value) overviewRequest.value++
+    return
+  }
   void nextTick(() => {
     const target = trigger?.isConnected && !trigger.closest('[inert],[aria-hidden=true]')
       ? trigger
@@ -301,18 +308,23 @@ function openLocalSearchResult(match: LauncherSearchMatch, event?: MouseEvent) {
   desktopOpen(match.item, event)
 }
 
-function openPanel(id: PanelId, targetId?: string) {
+function requestWindow(request: Omit<WindowRequest, 'sequence'>) {
   showDesktop()
-  windowRequest.value = { sequence: ++windowSequence, workspaceId: activeHomeWorkspaceId.value, panelId: id, targetId }
+  // A newly activated window takes focus instead of the Launchpad opener.
+  launchpadTrigger = null
+  windowRequest.value = { sequence: ++windowSequence, ...request }
+}
+
+function openPanel(id: PanelId, targetId?: string) {
+  requestWindow({ workspaceId: activeHomeWorkspaceId.value, panelId: id, targetId })
 }
 
 function switchDesktopWorkspace(id: string) {
   if(homeWorkspaces.value.some(w=>w.id===id))activeHomeWorkspaceId.value=id
 }
 function openFinder(folderId?: string) {
-  showDesktop()
   const owner=folderId?homeWorkspaces.value.find(w=>w.itemIds.includes(folderId)):undefined
-  windowRequest.value = { sequence: ++windowSequence, workspaceId: owner?.id??activeHomeWorkspaceId.value, folderId }
+  requestWindow({ workspaceId: owner?.id ?? activeHomeWorkspaceId.value, folderId })
 }
 function dismissSearch() {
   if (webSearch.value) {
@@ -333,8 +345,7 @@ function setRecoveryPending(pending: boolean) {
   if (pending) showDesktop()
 }
 function activateWindow(id: number) {
-  showDesktop()
-  windowRequest.value = { sequence: ++windowSequence, workspaceId: activeHomeWorkspaceId.value, windowId: id }
+  requestWindow({ workspaceId: activeHomeWorkspaceId.value, windowId: id })
 }
 async function desktopMutation(action: import('../desktop/ownership').DesktopMutation) {
   try {
@@ -544,7 +555,14 @@ async function applyHomeLayout(draft: LayoutEditorDraft) {
   return error
 }
 
+function requestOverview() {
+  showDesktop()
+  // DesktopWindows rejects requests while the leaving Launchpad keeps it inert.
+  if (launchpadPresent.value) pendingOverview = true
+  else overviewRequest.value++
+}
 function showDesktop() {
+  pendingOverview = false
   dismissSearch()
   surface.value = 'desktop'
 }
@@ -583,7 +601,7 @@ async function runCommand(id: string) {
     else { showDesktop(); switchDesktopWorkspace(homeWorkspaces.value[0]!.id) }
   } else if (id === 'desktop:finder') openFinder()
   else if (id === 'desktop:folder') openFolderEditor()
-  else if (id === 'desktop:overview') { showDesktop(); overviewRequest.value++ }
+  else if (id === 'desktop:overview') requestOverview()
   else if (id === 'launchpad') toggleLaunchpad()
   else if (id.startsWith('panel:')) openPanel(id.slice(6) as PanelId)
   else if (id.startsWith('record:')) {
@@ -639,7 +657,7 @@ function handleKeydown(event: KeyboardEvent) {
     if (!event.repeat) toggleLaunchpad()
   } else if (!editingText && !event.altKey && (event.key === 'F3' || (event.ctrlKey && event.key === 'ArrowUp'))) {
     event.preventDefault()
-    if (!event.repeat) { showDesktop(); overviewRequest.value++ }
+    if (!event.repeat) requestOverview()
   } else if (!editingText && !modifier && key === '/' && !event.altKey) {
     event.preventDefault()
     if (searchBar.value) searchBar.value.focusSearch()
