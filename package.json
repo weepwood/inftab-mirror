@@ -21,6 +21,7 @@
     "verify": "npm run check && npm test && npm run build",
     "test": "vitest run && node scripts/check-default-assets.mjs",
     "benchmark:launcher": "node scripts/benchmark-launcher.mjs",
+    "report:startup": "node scripts/report-startup-assets.mjs",
     "test:e2e": "playwright test",
     "test:e2e:production": "npm run build:web && npm run test:e2e:production:built",
     "test:e2e:stable": "npm run build:web && npm run test:e2e:stable:built",

@@ -1,12 +1,12 @@
 import type { Preferences } from '../types'
-import { parseWorkspaceBackup, type WorkspaceBackup } from './backup'
+import { hasBackupPreference, parseWorkspaceBackup, type WorkspaceBackup } from './backup'
 
 export const migrationGroups = ['appearance', 'layout', 'widgets', 'entries'] as const
 export type MigrationGroup = typeof migrationGroups[number]
 const appearanceKeys = ['themeMode','themePalette','customTheme','themePresets','wallpaper','customWallpaper','wallpaperRotation','wallpaperRotationLastAt','shade'] as const satisfies readonly (keyof Preferences)[]
 const layoutKeys = ['columns','rows','iconSize','iconRadius','showNames','gridGapX','gridGapY','gridTopGap','searchWidth','searchHeight','showSearchBar','showClock','pageTransitionMs','pageTransitionEffect','hoverGlow'] as const satisfies readonly (keyof Preferences)[]
 const widgetKeys = ['homeWidgetIds','homeWidgetSizes'] as const satisfies readonly (keyof Preferences)[]
-const entryKeys = ['dockItemIds','hiddenLauncherIds','dockMagnification','dockFollowLauncherSize','dockIconSize','dockIconGap'] as const satisfies readonly (keyof Preferences)[]
+const entryKeys = ['dockItemIds','hiddenLauncherIds','dockMagnification','dockAutoHide','dockFollowLauncherSize','dockIconSize','dockIconGap'] as const satisfies readonly (keyof Preferences)[]
 
 /** Replace selected groups only. Entry membership, folders, order and Dock are inseparable. */
 export function planConfigMigration(current: WorkspaceBackup, source: WorkspaceBackup, selected: readonly MigrationGroup[]): WorkspaceBackup {
@@ -30,7 +30,12 @@ export function planConfigMigration(current: WorkspaceBackup, source: WorkspaceB
   if (selected.includes('layout')) copy(layoutKeys)
   if (selected.includes('widgets')) copy(widgetKeys)
   const entries = selected.includes('entries')
-  if (entries) copy(entryKeys)
+  if (entries) {
+    for (const key of entryKeys) {
+      if (key === 'dockAutoHide' && !hasBackupPreference(source, key)) continue
+      Object.assign(preferences, { [key]: source.preferences[key] })
+    }
+  }
   const next: WorkspaceBackup = {
     ...current, preferences,
     ...(entries ? { shortcuts: source.shortcuts, folders: source.folders, launcherOrder: source.launcherOrder, homeWorkspaces: source.homeWorkspaces, activeHomeWorkspaceId: source.activeHomeWorkspaceId } : {}),

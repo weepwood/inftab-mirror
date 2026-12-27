@@ -15,6 +15,12 @@ export function flushStoredState(ref: object): boolean {
 
 export interface StoredStateOptions<T = unknown> {
   storageAdapter?: StorageAdapter
+  /** Injected by focused tests so merge failures can be exercised without network or chunk faults. */
+  loadConcurrentState?: () => Promise<typeof import('./concurrentState')>
+  /** Report whether the initial value came from storage, the fallback, or a failed read. */
+  onInitialRead?: (status: StoredStateReadStatus) => void
+  /** Reject an externally supplied value before normalization can turn it into a fallback. */
+  validateExternalValue?: (value: unknown) => boolean
   /** Keep the incoming value intact for state where external changes should always win. */
   mergeConcurrentChanges?: boolean
   /** Resolve domain-specific conflicts after the standard concurrent edit merge. */
@@ -28,6 +34,8 @@ export interface StoredStateOptions<T = unknown> {
   /** Use a clean default when another tab clears the entire local storage area. */
   clearFallback?: T
 }
+
+export type StoredStateReadStatus = 'missing' | 'valid' | 'corrupt' | 'unavailable'
 
 let concurrentStateModule: Promise<typeof import('./concurrentState')> | undefined
 
@@ -47,22 +55,46 @@ export function useStoredState<T>(
 ): Ref<T> {
   const adapter = options.storageAdapter ?? localStorageAdapter
   let initial = structuredClone(fallback)
+  let initialReadStatus: StoredStateReadStatus = 'missing'
+  let saved: string | null = null
   try {
-    const saved = adapter.read(key)
-    if (saved) {
-      initial = normalize(JSON.parse(saved))
-    }
+    saved = adapter.read(key)
   } catch {
-    // Use an independent default when storage is blocked or contains invalid JSON.
+    initialReadStatus = 'unavailable'
   }
+  if (initialReadStatus !== 'unavailable') {
+    if (saved === null) {
+      initialReadStatus = 'missing'
+    } else {
+      try {
+        initial = normalize(JSON.parse(saved))
+        initialReadStatus = 'valid'
+      } catch {
+        // Keep corrupt storage bytes in memory until an explicit edit succeeds.
+        initialReadStatus = 'corrupt'
+      }
+    }
+  }
+  options.onInitialRead?.(initialReadStatus)
 
   const value = ref(initial) as Ref<T>
   const targetWindow = typeof window === 'undefined' ? undefined : window
   const targetDocument = targetWindow?.document
-  const targetStorage = adapter.storageArea()
+  const parseExternalValue = (serialized: string) => {
+    const raw = JSON.parse(serialized)
+    if (options.validateExternalValue && !options.validateExternalValue(raw)) throw new Error('invalid external value')
+    return normalize(raw)
+  }
+  let targetStorage: Storage | undefined
+  try { targetStorage = adapter.storageArea() } catch { targetStorage = undefined }
   let persistTimer: ReturnType<typeof setTimeout> | undefined
   let isProcessingStorageEvents = false
   let isDisposed = false
+  let mergeInFlight = false
+  let hasConcurrentConflict = false
+  let conflictRecoveryPending = false
+  let mergeSequence = 0
+  const loadMergeState = options.loadConcurrentState || loadConcurrentState
   const pendingStorageEvents: Array<{
     event: StorageEvent
     resolve: () => void
@@ -70,26 +102,74 @@ export function useStoredState<T>(
   }> = []
   let ignoreNextPersistence = false
   let needsWrite = false
+  function dispatchStorageWriteError(conflict = false) {
+    targetWindow?.dispatchEvent?.(new CustomEvent(storageWriteErrorEvent, {
+      detail: conflict ? { key, conflict: true } : { key },
+    }))
+  }
   function writeValue(next: T) {
+    if (mergeInFlight || (hasConcurrentConflict && !conflictRecoveryPending)) {
+      needsWrite = true
+      return
+    }
     try {
       adapter.write(key, JSON.stringify(next))
       needsWrite = false
+      conflictRecoveryPending = false
+      hasConcurrentConflict = false
       targetWindow?.dispatchEvent?.(new CustomEvent(storageWriteSuccessEvent, { detail: { key } }))
     } catch {
       needsWrite = true
-      targetWindow?.dispatchEvent?.(new CustomEvent(storageWriteErrorEvent, { detail: { key } }))
+      if (conflictRecoveryPending) {
+        conflictRecoveryPending = false
+        dispatchStorageWriteError(true)
+      } else {
+        dispatchStorageWriteError()
+      }
     }
   }
   function flushPendingWrite() {
     if (persistTimer !== undefined) clearTimeout(persistTimer)
     persistTimer = undefined
+    if (mergeInFlight || (hasConcurrentConflict && !conflictRecoveryPending)) {
+      needsWrite = true
+      return false
+    }
     if (needsWrite) writeValue(value.value)
-    return !needsWrite
+    return !needsWrite && !mergeInFlight && !hasConcurrentConflict
   }
   flushers.set(value, flushPendingWrite)
-  discarders.set(value,()=>{clearTimeout(persistTimer);persistTimer=undefined;needsWrite=false})
+  discarders.set(value, () => {
+    mergeSequence += 1
+    mergeInFlight = false
+    hasConcurrentConflict = false
+    conflictRecoveryPending = false
+    clearTimeout(persistTimer)
+    persistTimer = undefined
+    needsWrite = false
+  })
+  function reportConcurrentConflict() {
+    if (hasConcurrentConflict) return
+    hasConcurrentConflict = true
+    conflictRecoveryPending = false
+    needsWrite = true
+    dispatchStorageWriteError(true)
+  }
+  function resolveConcurrentConflict(requiresPersistence = false) {
+    if (!hasConcurrentConflict && !conflictRecoveryPending) return
+    if (requiresPersistence) {
+      // Keep the guard and warning until the merged value is actually saved.
+      // The recovery write is the only write allowed through this state.
+      conflictRecoveryPending = true
+      return
+    }
+    hasConcurrentConflict = false
+    conflictRecoveryPending = false
+    targetWindow?.dispatchEvent?.(new CustomEvent(storageWriteSuccessEvent, { detail: { key } }))
+  }
   function scheduleWrite() {
     needsWrite = true
+    if (mergeInFlight || (hasConcurrentConflict && !conflictRecoveryPending)) return
     if (isDisposed) {
       // A storage event already accepted before disposal can still be merging
       // concurrent edits. Persist it now instead of creating a timer whose
@@ -109,7 +189,7 @@ export function useStoredState<T>(
   watch(value, () => {
     if (ignoreNextPersistence) return
     scheduleWrite()
-    if (options.mergeConcurrentChanges !== false) void loadConcurrentState().catch(() => undefined)
+    if (options.mergeConcurrentChanges !== false) void loadMergeState().catch(() => undefined)
   }, { deep: true, flush: 'sync' })
 
   const handleStorage = async (event: StorageEvent) => {
@@ -121,15 +201,25 @@ export function useStoredState<T>(
         ? normalize(structuredClone(options.clearFallback ?? fallback))
         : event.newValue === null
           ? structuredClone(fallback)
-          : normalize(JSON.parse(event.newValue))
+          : parseExternalValue(event.newValue)
     } catch {
       // A corrupt remote payload must not reset a valid in-memory state or
       // cancel a pending local edit. Explicit removal/clear is handled above.
       return
     }
+    if (hasConcurrentConflict && (event.key === null || event.newValue === null)) {
+      // A deletion has no merge result that can preserve both sides. Keep the
+      // local edit and the conflict marker until a reliable update or explicit
+      // recovery gives us a common baseline.
+      return
+    }
+    if (hasConcurrentConflict && event.key === key && event.newValue !== null
+      && typeof event.oldValue !== 'string' && event.oldValue !== null) {
+      // A conflict cannot be cleared by an update that carries no baseline.
+      return
+    }
     if (persistTimer !== undefined) clearTimeout(persistTimer)
     persistTimer = undefined
-    needsWrite = false
     let nextValue = externalValue
     let persistMergedValue = false
     if (options.mergeConcurrentChanges !== false && event.key === key && event.newValue !== null
@@ -137,16 +227,26 @@ export function useStoredState<T>(
       let previousValue: T
       let hasPreviousValue = false
       try {
-        previousValue = event.oldValue === null
-          ? structuredClone(fallback)
-          : normalize(JSON.parse(event.oldValue))
+        if (event.oldValue === null) {
+          previousValue = structuredClone(fallback)
+        } else {
+          previousValue = parseExternalValue(event.oldValue)
+        }
         hasPreviousValue = true
       } catch {
-        // Ignore a malformed old value and apply the valid incoming state below.
+        // Without a usable baseline, do not discard a pending local edit.
+        if (needsWrite || hasConcurrentConflict) {
+          reportConcurrentConflict()
+          return
+        }
       }
       if (hasPreviousValue && JSON.stringify(value.value) !== JSON.stringify(previousValue!)) {
+        mergeInFlight = true
+        needsWrite = true
+        const currentMergeSequence = ++mergeSequence
         try {
-          const { mergeConcurrentEdits, valuesEqual, mergeHomeWorkspaceChanges } = await loadConcurrentState()
+          const { mergeConcurrentEdits, valuesEqual, mergeHomeWorkspaceChanges } = await loadMergeState()
+          if (currentMergeSequence !== mergeSequence) return
           const mergeDefault = (current: T, previous: T, external: T) =>
             mergeConcurrentEdits(current, previous, external, normalize)
           nextValue = options.resolveConcurrentChanges
@@ -156,7 +256,9 @@ export function useStoredState<T>(
         } catch {
           // Keep this tab's edits if the optional merge chunk cannot be loaded.
           nextValue = value.value
-          persistMergedValue = JSON.stringify(nextValue) !== JSON.stringify(externalValue)
+          mergeInFlight = false
+          reportConcurrentConflict()
+          return
         }
       }
     }
@@ -170,6 +272,12 @@ export function useStoredState<T>(
       value.value = nextValue
     } finally {
       ignoreNextPersistence = false
+    }
+    if (mergeInFlight) {
+      mergeInFlight = false
+      resolveConcurrentConflict(persistMergedValue)
+    } else if (hasConcurrentConflict) {
+      resolveConcurrentConflict()
     }
     if (persistMergedValue) scheduleWrite()
   }

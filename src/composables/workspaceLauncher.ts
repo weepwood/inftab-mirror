@@ -5,7 +5,7 @@ import { isValidLauncherColor, sanitizeShortcuts, sanitizeFolders, sanitizeLaunc
 import { createLocalId } from '../data/createId'
 import { truncateCodePoints } from '../data/text'
 
-export function createLauncherActions({ preferences, shortcuts, folders, launcherOrder, homeWorkspaces, activeHomeWorkspaceId, builtInLauncherIds }: {
+export function createLauncherActions({ preferences, shortcuts, folders, launcherOrder, homeWorkspaces, activeHomeWorkspaceId, builtInLauncherIds, onFolderSaved }: {
   preferences: Ref<Preferences>
   shortcuts: Ref<Shortcut[]>
   folders: Ref<ShortcutFolder[]>
@@ -13,6 +13,7 @@ export function createLauncherActions({ preferences, shortcuts, folders, launche
   homeWorkspaces: Ref<HomeWorkspace[]>
   activeHomeWorkspaceId: Ref<string>
   builtInLauncherIds: string[]
+  onFolderSaved?: () => void
 }) {
   function updateWorkspaceLauncherMembership(id: string, workspaceId: string) {
     if (!homeWorkspaces.value.some((workspace) => workspace.id === workspaceId)) return false
@@ -139,6 +140,7 @@ export function createLauncherActions({ preferences, shortcuts, folders, launche
     folders.value = sanitized
     launcherOrder.value = sanitizeLauncherOrder([...launcherOrder.value, ...(exists ? [] : [folder.id])], shortcuts.value, folders.value)
     updateWorkspaceLauncherMembership(folder.id, workspaceId)
+    onFolderSaved?.()
     return true
   }
 

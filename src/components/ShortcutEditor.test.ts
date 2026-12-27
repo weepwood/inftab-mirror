@@ -95,6 +95,23 @@ describe('shortcut editor fields and validation', () => {
     expect(workspace).toBe('work')
   })
 
+  it('normalizes a port, Unicode path and query exactly once before saving', async () => {
+    await mountEditor()
+    await wrapper.get('#shortcut-name').setValue('Unicode')
+    await wrapper.get('#shortcut-url').setValue('example.com:8080/路径?q=值')
+    await submit()
+    expect(wrapper.emitted('save')![0]![0]).toMatchObject({ url: 'https://example.com:8080/%E8%B7%AF%E5%BE%84?q=%E5%80%BC' })
+  })
+
+  it('rejects a URL that only becomes too long after canonical encoding', async () => {
+    await mountEditor()
+    await wrapper.get('#shortcut-name').setValue('Too long')
+    await wrapper.get('#shortcut-url').setValue(`https://example.com/${'é'.repeat(340)}`)
+    await submit()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.get('#shortcut-url-error').text()).toContain('有效的 HTTP 或 HTTPS 网址')
+  })
+
   it('does not submit an input-method confirmation', async () => {
     await mountEditor()
     await fillRequired()

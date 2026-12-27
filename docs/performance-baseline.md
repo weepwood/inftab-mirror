@@ -1,0 +1,128 @@
+# P1-1 包体与首页静态资源基线
+
+基线提交为 `6da0d51471fb1cc44d164af4c9336e55eaa04822`（`codex/optimization`）。在 Linux x64、Node.js `v24.22.1`、npm 10.9.4、Vite 8.3.4 下执行 `npm run build`，原包体和 MV3 门禁通过。对同一份 `dist/` 连续读取两次，JSON 逐字节相同，共 43 个 JS、7 个 CSS 文件。未测浏览器请求量或加载耗时。
+
+## 实测结果
+
+单位均为字节（B）。余量等于 gzip 预算减去实测 gzip，负数表示超出预算。
+
+| 分组 | 原始 | gzip | gzip 预算 | 剩余 |
+| --- | ---: | ---: | ---: | ---: |
+| initial JS | 168,621 | 61,077 | 61,952 | 875 |
+| non-Swiper JS | 557,837 | 202,346 | 204,800 | 2,454 |
+| Swiper JS | 90,826 | 26,990 | 30,720 | 3,730 |
+| CSS | 187,413 | 36,661 | 65,536 | 28,875 |
+
+本次 `dist/index.html` 的引用如下。
+
+- 模块入口为 `./assets/index-B6ZWzqp8.js`，是本次 initial JS 的唯一文件，已计入 non-Swiper JS。两行不能相加。
+- `modulepreload` 清单为空。运行时的动态导入仍可能在首页加载。
+- 样式表为 `./assets/index-Cm-hyxsB.css`，原始 147,262 B，gzip 27,704 B。表中 CSS 包含所有样式文件，包括 Swiper 样式。
+
+<details>
+<summary>全部 50 个文件的实测明细</summary>
+
+| 相对 dist/ 的路径 | 原始 B | gzip B |
+| --- | ---: | ---: |
+| `assets/BookmarksSummaryWidget-BQoKYYE8.js` | 487 | 336 |
+| `assets/ClockWidget-9aQtBNoc.js` | 922 | 549 |
+| `assets/CommandPalette-BuQMPkJF.js` | 7,732 | 3,478 |
+| `assets/DesktopWindows-Di8pKAUm.js` | 85,811 | 27,124 |
+| `assets/HomeWidgetShelf-B2cekt8m.js` | 3,421 | 1,494 |
+| `assets/HomeWorkspaceTabs-4egrsQiL.js` | 10,791 | 3,843 |
+| `assets/LauncherSearchResults-DJ1K9NOz.js` | 6,430 | 2,935 |
+| `assets/NewsSummaryWidget-CLaB0s24.js` | 7,345 | 3,146 |
+| `assets/SearchBar-JGVXKhPN.js` | 7,693 | 3,221 |
+| `assets/SelectField-BkAPuwS-.js` | 711 | 482 |
+| `assets/ShortcutGrid-Ke83vHoN.js` | 18,399 | 7,111 |
+| `assets/ToolWindow-CF8tosNT.js` | 1,457 | 727 |
+| `assets/WeatherPanel-BuVLrHdd.js` | 7,436 | 3,167 |
+| `assets/WeatherSummaryWidget-PKhuIoPV.js` | 4,085 | 1,825 |
+| `assets/browser-data-BilIE_Rb.js` | 3,807 | 1,415 |
+| `assets/browser-tools-BCRIAqXI.js` | 15,428 | 5,539 |
+| `assets/browser-widgets-ipn_h04S.js` | 6,859 | 2,492 |
+| `assets/calendar-GC8V-CTy.js` | 408 | 269 |
+| `assets/concurrentState-BLQiLqD4.js` | 3,038 | 1,261 |
+| `assets/desktop-shell-BV4dMIYh.js` | 16,065 | 6,066 |
+| `assets/desktop-transactions-B5d1vGJU.js` | 7,435 | 3,058 |
+| `assets/desktopOperations-DAWNgIZJ.js` | 3,531 | 1,504 |
+| `assets/focusTimer-BEn6Ysbe.js` | 1,001 | 446 |
+| `assets/home-menus-C9tmFKh0.js` | 12,846 | 5,151 |
+| `assets/images-SN4o-bo9.js` | 2,959 | 1,507 |
+| `assets/index-B6ZWzqp8.js` | 168,621 | 61,077 |
+| `assets/launcherIcons-DXWXD59f.js` | 288 | 221 |
+| `assets/local-editors-B9T3z2xN.js` | 17,532 | 6,316 |
+| `assets/local-tools-BfndTeWP.js` | 23,822 | 8,172 |
+| `assets/local-widgets-CVydE1Nc.js` | 8,379 | 3,423 |
+| `assets/registry-C5BNaCFz.js` | 6,486 | 1,960 |
+| `assets/rolldown-runtime-DK3Fl9T5.js` | 158 | 154 |
+| `assets/settings-tools-BT8mOv6I.js` | 65,561 | 21,134 |
+| `assets/shared-icons-BmLxI3H7.js` | 11,275 | 3,658 |
+| `assets/swiper-vendor-paUF240N.js` | 90,826 | 26,990 |
+| `assets/themeEditorData-BM3RhZI6.js` | 273 | 223 |
+| `assets/translation-Cszm1fhj.js` | 220 | 197 |
+| `assets/useOptionalBrowserResource-JWsUzjfM.js` | 1,171 | 571 |
+| `assets/wallpaperRotation-C8xoG6Jx.js` | 566 | 361 |
+| `assets/weatherPermissions-CkNX_f3_.js` | 2,549 | 1,341 |
+| `assets/widgetRegistry-DE3ocyh9.js` | 4,289 | 1,494 |
+| `assets/workspace-recovery-e35AH2xc.js` | 10,358 | 3,723 |
+| `assets/workspaceBackup-DTt3upMS.js` | 192 | 175 |
+| `assets/DesktopWindows-C2RqD1m1.css` | 19,172 | 3,846 |
+| `assets/ToolWindow-D57M8E8z.css` | 94 | 104 |
+| `assets/desktop-shell-DuKu3J2a.css` | 6,698 | 1,745 |
+| `assets/index-Cm-hyxsB.css` | 147,262 | 27,704 |
+| `assets/local-tools-DR9421G-.css` | 114 | 123 |
+| `assets/settings-tools-DVeKQ8LQ.css` | 8,818 | 1,955 |
+| `assets/swiper-vendor-OhuIpppK.css` | 5,255 | 1,184 |
+
+</details>
+
+## 复跑与比较
+
+在仓库根目录使用锁文件对应的依赖和相同的 Node.js 版本。报告只读取已有产物，切换提交或修改源码后先重新构建。以下命令适用于包含报告脚本的工作树。
+
+```sh
+npm run build
+npm run report:startup
+node scripts/report-startup-assets.mjs --json > /tmp/inftab-startup-a.json
+npm run --silent report:startup -- --json > /tmp/inftab-startup-b.json
+cmp /tmp/inftab-startup-a.json /tmp/inftab-startup-b.json
+```
+
+`cmp` 无输出且退出码为 0 表示两次结果完全相同。通过 npm 导出 JSON 时使用 `--silent`，避免混入 npm 的命令提示。报告中的 `gitSha` 来自运行时本地 HEAD（不可用时为 `null`），无法证明产物与工作树一致。两次读取相同也不能证明独立构建可复现。
+
+后续 P2 批次保留各次 JSON，按 `summary` 中同一分组的 `gzipBytes` 计算变化量，再对照 `indexHtml` 和 `chunks` 定位新增引用或体积变化。文件名包含构建哈希，跨提交比较时要核对模块是否拆分或合并。
+
+## 计量口径与限制
+
+- [现有门禁](../scripts/check-bundle-size.mjs) 无导出，导入即执行检查并打印结果。[报告](../scripts/report-startup-assets.mjs) 独立复现其匹配规则和预算，递归读取 `dist/`，逐文件对原始字节调用 Node.js 默认 `gzipSync` 后求和。门禁更新时需同步核对报告。报告不参与 `verify`，超额只显示负余量，正式判断仍由原门禁执行。
+- initial JS 取 HTML 中 `script[type="module"][src]` 和 `link[rel="modulepreload"][href]` 的双引号引用，解析为文件路径后去重。清单保留原引用。每个 chunk 的 `initial` 标记表示是否计入此组。未递归追踪依赖，也未把样式表计入 JS。
+- 仅文件名匹配 `^swiper-vendor-[\w-]+\.js$` 的唯一 JS 单列为 Swiper，其余 JS 计入 non-Swiper。此处未统计 `dist-web/` 额外的 PWA 脚本。
+- 静态 gzip 不能直接换算为浏览器传输字节。实际响应压缩算法和级别、HTTP 头、缓存命中、Service Worker 及运行时导入都会影响结果。Vite 构建日志的取整值不用于计算余量。
+
+## 浏览器场景（本次均未测）
+
+以下各场景的请求数、实际传输字节和耗时均待实测。复测时应分别记录冷缓存和热缓存，固定浏览器版本、偏好与数据，并注明 Service Worker 状态。
+
+- 默认经典首页首次打开、刷新，以及启用常驻搜索、时钟或小组件后的首页。
+- 首次唤起快捷入口搜索、打开设置或工具面板、切换桌面模式及再次进入。
+- Pages 子路径下的网页、PWA 离线缓存命中、MV3 新标签页。
+
+[生产分包用例](../e2e/production-chunks.spec.ts) 已检查指定懒加载模块的请求时机，没有对 HTML 入口和预加载的去重集合做断言。动态请求与静态引用范围不同，本次保留原 E2E，未运行 Playwright。
+
+## 2026-12-27 首页请求实测与 P2 触发判定
+
+方法：`vite preview` 提供 `dist/`，Chromium 打开默认经典首页，空闲 6 秒后统计 `/assets/` 请求，逐文件 gzip 求和。
+
+| 指标 | P2-1 前 | P2-1 后 |
+|---|---:|---:|
+| 首页资产文件数 | 19 | 12 |
+| 首页资产 gzip 合计 | 170,770 B | 140,565 B |
+
+P2-1 前，自动备份检查动态导入的 `backupHistory` 被分入 `settings-tools` chunk，未打开设置即下载设置包 21,221 B 及其 CSS、恢复包。隔离 `backup-history`（1,476 B）并延迟加载解析器后，自动备份额外下载降至 1,476 B。
+
+同日其余 P2 判定（慢速共享 VM 上测量，真实设备只会更快）：
+
+- P2-2 不触发：`benchmark:launcher` 索引路径 p95 1.58 ms/批。
+- P2-3 不触发：合成 2000 入口、500 篇大笔记、1000 待办时 Spotlight 查询 p95 约 12~17 ms，未明确超过帧周期阈值。
+- P2-4 不触发：无可复现的拖拽、粒子或桌面运行时长任务证据。

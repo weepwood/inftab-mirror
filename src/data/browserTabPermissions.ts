@@ -1,3 +1,5 @@
+import { extensionApi, subscribePermissionChanges, subscribePermissionRevocations } from './browserApiShared'
+
 interface ChromeExtensionApi {
   runtime?: { id?: string }
   permissions?: {
@@ -14,7 +16,7 @@ interface ChromeEvent {
 }
 
 async function requestOptionalPermission(permission: 'tabs' | 'topSites'): Promise<boolean> {
-  const api = (globalThis as typeof globalThis & { chrome?: ChromeExtensionApi }).chrome
+  const api = extensionApi<ChromeExtensionApi>()
   if (!api?.runtime?.id || !api.permissions) return false
   return api.permissions.request({ permissions: [permission] })
 }
@@ -28,19 +30,29 @@ export async function requestMostVisitedSitesPermission(): Promise<boolean> {
 }
 
 export async function hasMostVisitedSitesPermission(): Promise<boolean> {
-  const api = (globalThis as typeof globalThis & { chrome?: ChromeExtensionApi }).chrome
-  if (!api?.runtime?.id || !api.permissions) return false
+  const api = extensionApi<ChromeExtensionApi>()
+  if (!api?.permissions?.contains) return false
   return api.permissions.contains({ permissions: ['topSites'] })
 }
 
+export async function hasBrowserTabsPermission(): Promise<boolean> {
+  const api = extensionApi<ChromeExtensionApi>()
+  if (!api?.permissions?.contains) return false
+  return api.permissions.contains({ permissions: ['tabs'] })
+}
+
 export function subscribeToMostVisitedSitesPermissionChanges(listener: () => void): () => void {
-  const permissions = (globalThis as typeof globalThis & { chrome?: ChromeExtensionApi }).chrome?.permissions
-  if (!permissions) return () => {}
-  const handleChange = (details: unknown) => {
-    if (typeof details !== 'object' || details === null || !('permissions' in details)) return
-    if (Array.isArray(details.permissions) && details.permissions.includes('topSites')) listener()
-  }
-  const events = [permissions.onAdded, permissions.onRemoved].filter((event): event is ChromeEvent => Boolean(event))
-  events.forEach((event) => event.addListener(handleChange))
-  return () => events.forEach((event) => event.removeListener(handleChange))
+  return subscribePermissionChanges(extensionApi<ChromeExtensionApi>()?.permissions, 'topSites', listener)
+}
+
+export function subscribeToBrowserTabsPermissionChanges(listener: () => void): () => void {
+  return subscribePermissionChanges(extensionApi<ChromeExtensionApi>()?.permissions, 'tabs', listener)
+}
+
+export function subscribeToMostVisitedSitesPermissionRevocations(listener: () => void): () => void {
+  return subscribePermissionRevocations(extensionApi<ChromeExtensionApi>()?.permissions, 'topSites', listener)
+}
+
+export function subscribeToBrowserTabsPermissionRevocations(listener: () => void): () => void {
+  return subscribePermissionRevocations(extensionApi<ChromeExtensionApi>()?.permissions, 'tabs', listener)
 }

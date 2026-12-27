@@ -29,3 +29,11 @@ export function subscribePermissionChanges(permissions: { onAdded?: ChromeEvent;
     if (Array.isArray(details.permissions) && details.permissions.includes(permission)) listener()
   })
 }
+
+export function subscribePermissionRevocations(permissions: { onRemoved?: ChromeEvent } | undefined, permission: string, listener: () => void): () => void {
+  if (!permissions) return () => {}
+  return subscribeEvents([permissions.onRemoved], details => {
+    if (typeof details !== 'object' || details === null || !('permissions' in details)) return
+    if (Array.isArray(details.permissions) && details.permissions.includes(permission)) listener()
+  })
+}

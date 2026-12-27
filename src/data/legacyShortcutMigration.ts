@@ -14,11 +14,20 @@ export function migrateLegacyShortcuts(shortcuts: Shortcut[]): Shortcut[] {
     games: 'https://inftab.com/',
     infinitytab: 'https://inftab.com/',
   }
-  return shortcuts.map((shortcut) => {
+  let changed = false
+  const migrated = shortcuts.map((shortcut) => {
     const defaults = defaultShortcutById.get(shortcut.id)
+    if (!defaults) return shortcut
     const outdatedIcon = outdatedDefaultIcons[shortcut.id]
-    const icon = shortcut.icon === outdatedIcon ? defaults?.icon : shortcut.icon ?? defaults?.icon
-    const url = shortcut.url === outdatedDefaultUrls[shortcut.id] ? defaults?.url ?? shortcut.url : shortcut.url
-    return defaults ? { ...defaults, ...shortcut, icon, url } : shortcut
+    const outdatedUrl = outdatedDefaultUrls[shortcut.id]
+    const icon = shortcut.icon === outdatedIcon ? defaults.icon : shortcut.icon ?? defaults.icon
+    const url = shortcut.url === outdatedUrl ? defaults.url ?? shortcut.url : shortcut.url
+    const migratedShortcut: Shortcut = { ...defaults, ...shortcut, icon, url }
+    const keys = Object.keys(migratedShortcut)
+    if (keys.length === Object.keys(shortcut).length
+      && keys.every((key) => migratedShortcut[key as keyof Shortcut] === shortcut[key as keyof Shortcut])) return shortcut
+    changed = true
+    return migratedShortcut
   })
+  return changed ? migrated : shortcuts
 }

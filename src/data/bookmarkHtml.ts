@@ -11,7 +11,7 @@ export function previewBookmarkHtml(html: string, existing: Shortcut[], slots: n
   // A detached template has inert contents. Never attach imported markup or execute it.
   const template = document.createElement('template')
   template.innerHTML = html
-  const seen = new Set(existing.map(item => normalizeWebUrl(item.url)))
+  const seen = new Set(existing.map(item => normalizeWebUrl(item.url, { allowOverlongCanonical: true })))
   const items: BookmarkShortcutCandidate[] = []
   let invalid = 0, duplicates = 0, overflow = 0
   const limit = Math.max(0, Math.min(500, Math.floor(slots)))
@@ -33,7 +33,7 @@ export function exportBookmarkHtml(snapshot: Pick<WorkspaceBackup, 'shortcuts' |
   const written = new Set<string>()
   const link = (item?: Shortcut) => {
     if (!item || written.has(item.id)) return ''
-    const url = normalizeWebUrl(item.url)
+    const url = normalizeWebUrl(item.url, { allowOverlongCanonical: true })
     if (!url) return ''
     written.add(item.id)
     return `<DT><A HREF="${escape(url)}">${escape(item.title)}</A>\n`

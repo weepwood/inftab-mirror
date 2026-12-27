@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Component } from 'vue'
 import type { DesktopLayout } from './desktop/layout'
-import { ArrowLeft, House, Menu, Plus, Search, X } from '@lucide/vue'
 import { lazyPluginComponent, retryAsyncLoad } from './plugins/asyncComponent'
 import { useHomeLayout } from './composables/useHomeLayout'
 import { getOverlayFocusable, trapOverlayTab, isComposingKey } from './composables/overlayFocus'
@@ -17,10 +16,31 @@ import { buildSearchUrl } from './data/search'
 import { getPageNavigation } from './data/pagination'
 import { createLocalId } from './data/createId'
 import { truncateCodePoints } from './data/text'
+import { normalizeWebUrl } from './data/urls'
 import type { LauncherSearchMatch } from './data/launcherSearch'
 import { launcherPanelRoutes, shortcutPanelRoutes } from './plugins/routes'
 import type { PanelId, PanelPluginContext } from './plugins/registry'
 import { maxDockItems, type HomeWidgetId, type HomeWidgetSize, type LauncherItem, type Shortcut, type ShortcutFolder } from './types'
+import { applyDockDrop, type DockDropResult } from './data/dockDrop'
+
+type HomeIconNode = readonly [tag: 'path' | 'circle', attrs: Record<string, string>]
+type HomeIconProps = { size?: number | string }
+const createHomeIcon = (name: string, nodes: readonly HomeIconNode[]) => (props: HomeIconProps = {}) => h(
+  'svg',
+  {
+    width: props.size ?? 24, height: props.size ?? 24,
+    viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: `lucide lucide-${name}`,
+  },
+  nodes.map(([tag, attrs]) => h(tag, attrs)),
+)
+// Source: Lucide Icons. Copyright Lucide Icons and Contributors, ISC.
+const ArrowLeft = createHomeIcon('arrow-left', [['path', { d: 'm12 19-7-7 7-7' }], ['path', { d: 'M19 12H5' }]])
+const House = createHomeIcon('house lucide-home', [['path', { d: 'M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8' }], ['path', { d: 'M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }]])
+const Menu = createHomeIcon('menu', [['path', { d: 'M4 5h16' }], ['path', { d: 'M4 12h16' }], ['path', { d: 'M4 19h16' }]])
+const Plus = createHomeIcon('plus', [['path', { d: 'M5 12h14' }], ['path', { d: 'M12 5v14' }]])
+const Search = createHomeIcon('search', [['path', { d: 'm21 21-4.34-4.34' }], ['circle', { cx: '11', cy: '11', r: '8' }]])
+const X = createHomeIcon('x', [['path', { d: 'M18 6 6 18' }], ['path', { d: 'm6 6 12 12' }]])
 
 type Panel = PanelId | null
 const lazyHome = (loader: Parameters<typeof lazyPluginComponent>[0], name: string, retry = false) => lazyPluginComponent(loader, '正在加载' + name + '…', name + (retry ? '暂时无法加载，请重试。' : '暂时无法加载。'))
@@ -40,7 +60,7 @@ const finderOperationError = ref('')
 const desktopHistory = shallowRef({undo:false,redo:false})
 const DesktopMenus = defineAsyncComponent(() => import('./desktop/DesktopMenus.vue'))
 const DesktopShell = lazyHome(() => import('./desktop/DesktopShell.vue'), '自由桌面', true)
-const desktopMode = useStoredState('inftab.desktop-mode.v1', false, value => value === true)
+const desktopMode = useStoredState('inftab.desktop-mode.v1', false, value => value === true, { validateExternalValue: (value) => typeof value === 'boolean' })
 const ShortcutGrid = lazyHome(() => import('./components/ShortcutGrid.vue'), '快捷入口', true)
 const HomeWidgetShelf = lazyHome(() => import('./components/HomeWidgetShelf.vue'), '首页组件')
 const HomeDock = lazyHome(() => import('./components/HomeDock.vue'), '常驻 Dock')
@@ -201,8 +221,13 @@ function updateSystemTheme(event?: MediaQueryListEvent) {
   systemPrefersDark.value = event?.matches ?? systemThemeQuery?.matches ?? false
 }
 function importBookmarks(items: import('./types').BookmarkShortcutCandidate[]) {
-    if (shortcuts.value.length + items.length > 500) return { added: 0, error: '快捷入口已达到 500 个上限，请先删除一些再导入。' }
-    const newShortcuts: Shortcut[] = items.map(({ title, url }) => {
+    const normalizedItems = items.flatMap(({ title, url }) => {
+      const normalized = normalizeWebUrl(url)
+      return normalized ? [{ title, url: normalized }] : []
+    })
+    if (normalizedItems.length !== items.length) return { added: 0, error: '书签包含无效网址，请重新选择后再导入。' }
+    if (shortcuts.value.length + normalizedItems.length > 500) return { added: 0, error: '快捷入口已达到 500 个上限，请先删除一些再导入。' }
+    const newShortcuts: Shortcut[] = normalizedItems.map(({ title, url }) => {
       const cleanTitle = truncateCodePoints(title.trim(), 80) || url
       return {
         id: createLocalId(),
@@ -556,17 +581,11 @@ function toggleDockItem(id: string) {
   }
 }
 
-function dockLauncherItem(id: string, targetId?: string, after = false) {
+function dockLauncherItem(id: string, targetId?: string, after = false): DockDropResult {
   const dockItemIds = preferences.value.dockItemIds
-  const alreadyDocked = dockItemIds.includes(id)
-  if (id === targetId || (!alreadyDocked && dockItemIds.length >= maxDockItems)) return
-  const next = dockItemIds.filter((itemId) => itemId !== id)
-  const targetIndex = targetId ? next.indexOf(targetId) : -1
-  if (targetIndex >= 0) next.splice(targetIndex + Number(after), 0, id)
-  else if (!alreadyDocked || targetId) next.push(id)
-  if (next.length !== dockItemIds.length || next.some((itemId, index) => itemId !== dockItemIds[index])) {
-    updatePreferences({ dockItemIds: next })
-  }
+  const result = applyDockDrop(dockItemIds, id, targetId, after)
+  if (result.status !== 'capacity' && result.status !== 'unchanged') updatePreferences({ dockItemIds: result.dockItemIds })
+  return result
 }
 
 function openFolderShortcut(shortcut: Shortcut, event?: MouseEvent) {
@@ -600,8 +619,26 @@ function handleShortcutDialogKeydown(event: KeyboardEvent) {
 }
 
 function saveShortcut(shortcut: Shortcut, workspaceId: string) {
-  if (!saveShortcutData(shortcut, workspaceId)) {
+  const normalizedUrl = normalizeWebUrl(shortcut.url)
+  if (!normalizedUrl) {
+    shortcutSaveError.value = '请输入有效的 HTTP 或 HTTPS 网址，例如 https://example.com。'
+    return
+  }
+  const exists = shortcuts.value.some((item) => item.id === shortcut.id)
+  if (!homeWorkspaces.value.some((workspace) => workspace.id === workspaceId)) {
+    shortcutSaveError.value = '工作区已变化，请重新选择工作区后再保存。'
+    return
+  }
+  if (!exists && shortcuts.value.length >= 500) {
     shortcutSaveError.value = '最多只能保存 500 个快捷入口，可先删除不用的入口。'
+    return
+  }
+  if (!saveShortcutData(normalizedUrl === shortcut.url ? shortcut : { ...shortcut, url: normalizedUrl }, workspaceId)) {
+    shortcutSaveError.value = !homeWorkspaces.value.some((workspace) => workspace.id === workspaceId)
+      ? '工作区已变化，请重新选择工作区后再保存。'
+      : !exists && shortcuts.value.length >= 500
+        ? '最多只能保存 500 个快捷入口，可先删除不用的入口。'
+        : '快捷入口未能保存，请检查网址、工作区和数量限制后重试。'
     return
   }
   shortcutSaveError.value = ''
@@ -828,9 +865,12 @@ function handleFocusTimerVisibility() {
 watch(() => focusTimer.value.endsAt, syncFocusTimerInterval, { flush: 'sync' })
 
 function handleStorageWriteError(event: Event) {
-  const key = (event as CustomEvent<{ key?: unknown }>).detail?.key
+  const detail = (event as CustomEvent<{ key?: unknown; conflict?: unknown }>).detail
+  const key = detail?.key
   if (typeof key === 'string') failedStorageWriteKeys.add(key)
-  storageError.value = '本地数据未能保存。请检查浏览器存储空间，并先导出备份。'
+  storageError.value = detail?.conflict === true
+    ? '本地数据未安全保存，当前编辑仍在内存中。请先导出备份。'
+    : '本地数据未能保存。请检查浏览器存储空间，并先导出备份。'
 }
 
 function handleStorageWriteSuccess(event: Event) {
@@ -967,6 +1007,7 @@ onBeforeUnmount(() => {
         :items="allLauncherItems"
         :folder-shortcuts="folderPreviewItems"
         :dock-item-ids="preferences.dockItemIds"
+        :dock-drop="dockLauncherItem"
         :columns="layoutColumns"
         :rows="layoutPreferences.rows"
         :icon-size="layoutPreferences.iconSize"
@@ -996,7 +1037,7 @@ onBeforeUnmount(() => {
     </section>
 
     <DesktopWindows v-if="desktopMode" v-show="!minimalMode" :blocked="overlayOpen||localSearchMode||minimalMode" :inert="(overlayOpen)||undefined" :request="finderRequest" :context="panelContext" :overview-request="overviewRequest" :operation-error="finderOperationError" :history="desktopHistory" :items="availableLauncherItems" :workspaces="homeWorkspaces" :workspace-id="activeHomeWorkspaceId" :dark="effectiveTheme==='dark'" @open="openItem" @edit="editLauncherItem" @remove="removeLauncherItem" :mutate="desktopMutation" @dismiss-error="finderOperationError=''" @switch-workspace="switchDesktopWorkspace" @running="runningDesktopPanels=$event" @create="openFinderFolderEditor" />
-    <HomeDock v-if="homeDockItems.length && !minimalMode" :blocked="desktopMode&&overlayOpen" :desktop="desktopMode" :items="homeDockItems" :running-panels="runningDesktopPanels" :magnification-enabled="preferences.dockMagnification" :icon-size="preferences.dockFollowLauncherSize ? layoutPreferences.iconSize : preferences.dockIconSize" :icon-gap="preferences.dockIconGap" :dark-theme="effectiveTheme === 'dark'" :auto-hide="preferences.dockAutoHide" @reorder="dockLauncherItem" @open="dockOpen" @remove="toggleDockItem" />
+    <HomeDock v-if="homeDockItems.length && !minimalMode" :blocked="desktopMode&&overlayOpen" :desktop="desktopMode" :items="homeDockItems" :running-panels="runningDesktopPanels" :magnification-enabled="preferences.dockMagnification" :icon-size="preferences.dockFollowLauncherSize ? layoutPreferences.iconSize : preferences.dockIconSize" :icon-gap="preferences.dockIconGap" :dark-theme="effectiveTheme === 'dark'" :auto-hide="preferences.dockAutoHide" :dock-drop="dockLauncherItem" @reorder="dockLauncherItem" @open="dockOpen" @remove="toggleDockItem" />
 
     <div v-if="storageError" class="storage-error-toast" role="alert">
       <span>{{ storageError }}</span>

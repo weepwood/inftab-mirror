@@ -7,7 +7,7 @@ import { isValidCalendarDate } from './countdown'
 import { sanitizeHabits } from './habits'
 import { isValidCustomSearchTemplate } from './search'
 import { sanitizeShortcutTags } from './shortcutTags'
-import { normalizeWebUrl } from './urls'
+import { normalizeWebUrl, type NormalizeWebUrlOptions } from './urls'
 import { truncateCodePoints, truncateCodeUnits } from './text'
 import { availableHomeWidgetIds, maxDockItems, type CountdownItem, type CustomSearchEngine, type HomeWidgetId, type Note, type Preferences, type SearchMode, type Shortcut, type ShortcutFolder, type TodoItem } from '../types'
 
@@ -167,7 +167,7 @@ function uniqueRecords<T extends { id: string }>(values: unknown, parse: (value:
 function sanitizeShortcutIcon(value: unknown): string | undefined {
   if (value === undefined || value === '') return undefined
   if (typeof value !== 'string' || value.length > 3_000_000 || value.startsWith('//')) return undefined
-  if (/^https?:\/\//i.test(value)) return normalizeWebUrl(value)
+  if (/^https?:\/\//i.test(value)) return normalizeWebUrl(value, { allowOverlongCanonical: true })
   // Icons bundled with the archived project are often stored as a bare filename
   // (for example `cee009...png`), while uploaded icons may be data URLs.
   return /^(?:\/(?!\/)|[\w.-]+(?:\/[\w.-]+)*\/?$|data:image\/(png|jpeg|webp|gif);base64,)/i.test(value)
@@ -175,9 +175,9 @@ function sanitizeShortcutIcon(value: unknown): string | undefined {
     : undefined
 }
 
-export function sanitizeShortcuts(value: unknown): Shortcut[] {
+export function sanitizeShortcuts(value: unknown, options: NormalizeWebUrlOptions = { allowOverlongCanonical: true }): Shortcut[] {
   return uniqueRecords(value, (item) => {
-    const url = normalizeWebUrl(item.url)
+    const url = normalizeWebUrl(item.url, options)
     if (!isValidRecordId(item.id) || reservedLauncherIds.has(item.id) || typeof item.title !== 'string'
       || typeof item.mark !== 'string' || !url) return undefined
     const title = truncateCodePoints(item.title.trim(), 80)
@@ -262,10 +262,18 @@ export function sanitizeActiveNoteId(value: unknown, notes: Note[]): string {
   return typeof value === 'string' && notes.some((note) => note.id === value) ? value : notes[0]?.id ?? ''
 }
 
-export function sanitizeLauncherOrder(value: unknown, shortcuts: Shortcut[], folders: ShortcutFolder[] = []): string[] {
+export function sanitizeLauncherOrder(
+  value: unknown,
+  shortcuts: Shortcut[],
+  folders: ShortcutFolder[] = [],
+  options: { preserveUnknownShortcuts?: boolean } = {},
+): string[] {
   const containedShortcuts = new Set(folders.flatMap((folder) => folder.shortcutIds))
   const visibleShortcuts = shortcuts.filter((shortcut) => !containedShortcuts.has(shortcut.id))
   const allowed = new Set([...launcherItems.map((item) => item.id), ...visibleShortcuts.map((item) => item.id), ...folders.map((folder) => folder.id)])
+  if (options.preserveUnknownShortcuts && Array.isArray(value)) {
+    for (const id of value) if (isValidRecordId(id)) allowed.add(id)
+  }
   const order = Array.isArray(value)
     ? [...new Set(value.filter((id): id is string => typeof id === 'string' && allowed.has(id))) ]
     : []

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { defaultPreferences, launcherItems } from './defaults'
-import { parseWorkspaceBackup } from './backup'
+import { hasBackupPreference, parseWorkspaceBackup } from './backup'
 import { mergeById } from './mergeById'
 
 function backup(overrides: Record<string, unknown> = {}) {
@@ -29,6 +29,15 @@ describe('workspace backups', () => {
     expect(parseWorkspaceBackup(backup({ preferences: legacy })).preferences).toMatchObject({
       openShortcutsInNewTab: true, openSearchInNewTab: false, openBookmarksInNewTab: true, openHistoryInNewTab: true,
     })
+  })
+
+  it('fills missing Dock auto-hide for ordinary parsing while retaining source presence metadata', () => {
+    const preferences: Record<string, unknown> = { ...defaultPreferences }
+    delete preferences.dockAutoHide
+    const parsed = parseWorkspaceBackup(backup({ preferences }))
+    expect(parsed.preferences.dockAutoHide).toBe(false)
+    expect(hasBackupPreference(parsed, 'dockAutoHide')).toBe(false)
+    expect(hasBackupPreference(parseWorkspaceBackup(backup({ preferences: { ...preferences, dockAutoHide: false } })), 'dockAutoHide')).toBe(true)
   })
 
   it.each(['openShortcutsInNewTab', 'openSearchInNewTab', 'openBookmarksInNewTab', 'openHistoryInNewTab'])('rejects an invalid %s in backups instead of changing its meaning', (key) => {
@@ -80,6 +89,21 @@ describe('workspace backups', () => {
       mark: 'C',
       icon: undefined,
     }])
+  })
+
+  it('rejects a URL whose backup preview normalization exceeds the canonical limit', () => {
+    const rawUrl = `https://example.com/${'é'.repeat(340)}`
+    expect(() => parseWorkspaceBackup(backup({
+      shortcuts: [{ id: 'too-long', title: 'Too long', url: rawUrl, color: '#abc', mark: 'T' }],
+    }))).toThrow(/重复或无法识别/)
+  })
+
+  it('round-trips a normalized port URL through backup parsing', () => {
+    const parsed = parseWorkspaceBackup(backup({
+      shortcuts: [{ id: 'port', title: 'Port', url: 'example.com:8080/路径?q=值', color: '#abc', mark: 'P' }],
+    }))
+    expect(parsed.shortcuts[0]?.url).toBe('https://example.com:8080/%E8%B7%AF%E5%BE%84?q=%E5%80%BC')
+    expect(parseWorkspaceBackup(JSON.parse(JSON.stringify(parsed))).shortcuts[0]?.url).toBe(parsed.shortcuts[0]?.url)
   })
 
   it('repairs invalid imported colors without dropping shortcuts, folders, or workspace membership', () => {
@@ -135,6 +159,74 @@ describe('workspace backups', () => {
     expect(parsed.activeHomeWorkspaceId).toBe(parsed.homeWorkspaces?.[0]?.id)
     expect(() => parseWorkspaceBackup(backup({ homeWorkspaces: 'invalid' }))).toThrow(/主页工作区/)
     expect(() => parseWorkspaceBackup(backup({ homeWorkspaces: Array.from({ length: 21 }, (_, index) => ({ id: `space-${index}`, name: `Space ${index}`, itemIds: [] })) }))).toThrow(/主页工作区数量无效/)
+  })
+
+  it('adds a missing default without claiming explicitly assigned launchers', () => {
+    const parsed = parseWorkspaceBackup(backup({
+      homeWorkspaces: Array.from({ length: 19 }, (_, index) => ({
+        id: `space-${index}`,
+        name: `Space ${index}`,
+        itemIds: index === 0 ? ['custom'] : [],
+      })),
+    }))
+    expect(parsed.homeWorkspaces).toHaveLength(20)
+    expect(parsed.homeWorkspaces?.[0]?.id).toBe('default')
+    expect(parsed.homeWorkspaces?.[0]?.name).toBe('主页')
+    expect(parsed.homeWorkspaces?.[0]?.itemIds).not.toContain('custom')
+    expect(parsed.homeWorkspaces?.find((workspace) => workspace.id === 'space-0')?.itemIds).toContain('custom')
+  })
+
+  it('rejects twenty non-default workspaces before the cap can discard one', () => {
+    expect(() => parseWorkspaceBackup(backup({
+      homeWorkspaces: Array.from({ length: 20 }, (_, index) => ({ id: `space-${index}`, name: `Space ${index}`, itemIds: [] })),
+    }))).toThrow(/20 个非默认工作区.*缺少默认工作区/)
+  })
+
+  it('keeps twenty workspaces when the explicit default is present', () => {
+    const parsed = parseWorkspaceBackup(backup({
+      homeWorkspaces: [
+        { id: 'default', name: '主页', itemIds: [] },
+        ...Array.from({ length: 19 }, (_, index) => ({ id: `space-${index}`, name: `Space ${index}`, itemIds: [] })),
+      ],
+    }))
+    expect(parsed.homeWorkspaces).toHaveLength(20)
+    expect(parsed.homeWorkspaces?.map((workspace) => workspace.id)).toEqual(['default', ...Array.from({ length: 19 }, (_, index) => `space-${index}`)])
+  })
+
+  it('restores legacy backups without a workspace field to the default workspace', () => {
+    const legacy = backup()
+    const parsed = parseWorkspaceBackup(legacy)
+    expect(parsed.homeWorkspaces).toHaveLength(1)
+    expect(parsed.homeWorkspaces?.[0]?.itemIds).toEqual(expect.arrayContaining(['custom', 'weather']))
+  })
+
+  it('assigns orphaned entries and folder members to the default while honoring folder ownership', () => {
+    const parsed = parseWorkspaceBackup(backup({
+      shortcuts: [
+        { id: 'custom', title: 'Custom', url: 'https://example.com', color: '#abc', mark: 'C' },
+        { id: 'orphan', title: 'Orphan', url: 'https://orphan.example', color: '#abc', mark: 'O' },
+      ],
+      folders: [{ id: 'folder-work', title: 'Work', shortcutIds: ['custom'], color: '#abc', mark: 'W' }],
+      launcherOrder: ['folder-work', 'custom', 'orphan'],
+      homeWorkspaces: [{ id: 'work', name: '工作', itemIds: ['folder-work'] }],
+    }))
+    expect(parsed.homeWorkspaces?.find((workspace) => workspace.id === 'work')?.itemIds).toEqual(expect.arrayContaining(['folder-work', 'custom']))
+    expect(parsed.homeWorkspaces?.find((workspace) => workspace.id === 'default')?.itemIds).toContain('orphan')
+    expect(parsed.homeWorkspaces?.find((workspace) => workspace.id === 'default')?.itemIds).not.toContain('custom')
+  })
+
+  it('rejects nested folders whose explicit owners disagree', () => {
+    expect(() => parseWorkspaceBackup(backup({
+      folders: [
+        { id: 'parent', title: 'Parent', shortcutIds: [], color: '#abc', mark: 'P' },
+        { id: 'child', title: 'Child', shortcutIds: ['custom'], color: '#abc', mark: 'C', parentId: 'parent' },
+      ],
+      launcherOrder: ['parent', 'child'],
+      homeWorkspaces: [
+        { id: 'default', name: '主页', itemIds: ['parent'] },
+        { id: 'work', name: '工作', itemIds: ['child'] },
+      ],
+    }))).toThrow(/嵌套文件夹.*不同工作区.*无法安全恢复/)
   })
 
   it('rejects a malformed workspace instead of orphaning its custom launchers', () => {

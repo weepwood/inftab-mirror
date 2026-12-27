@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import SelectField from './SelectField.vue'
 import { onBeforeUnmount, ref } from 'vue'
-import { requestBrowserTabsPermission, requestMostVisitedSitesPermission } from '../data/browserTabPermissions'
+import {
+  hasBrowserTabsPermission,
+  hasMostVisitedSitesPermission,
+  requestBrowserTabsPermission,
+  requestMostVisitedSitesPermission,
+  subscribeToBrowserTabsPermissionRevocations,
+  subscribeToMostVisitedSitesPermissionRevocations,
+} from '../data/browserTabPermissions'
 import { getCurrentWindowTabCandidates, getMostVisitedSiteCandidates, type BrowserTabCandidate } from '../data/browserTabs'
 
 const emit = defineEmits<{ select: [candidate: BrowserTabCandidate] }>()
@@ -9,16 +16,29 @@ const candidates = ref<BrowserTabCandidate[]>([])
 const selectedId = ref('')
 const error = ref('')
 const loading = ref(false)
+const dataSource = ref<'tabs' | 'topSites' | undefined>()
 let requestSequence = 0
 let isActive = true
 
+function clearRevokedSource(source: 'tabs' | 'topSites', message: string) {
+  if (!isActive || dataSource.value !== source) return
+  requestSequence += 1
+  candidates.value = []
+  selectedId.value = ''
+  loading.value = false
+  error.value = message
+  dataSource.value = undefined
+}
+
 async function loadCandidates(
+  source: 'tabs' | 'topSites',
   requestPermission: () => Promise<boolean>,
   load: () => Promise<BrowserTabCandidate[]>,
   deniedMessage: string,
   emptyMessage: string,
 ) {
   if (loading.value) return
+  dataSource.value = source
   const sequence = ++requestSequence
   loading.value = true
   error.value = ''
@@ -47,6 +67,7 @@ async function loadCandidates(
 
 function loadOpenBrowserTabs() {
   return loadCandidates(
+    'tabs',
     requestBrowserTabsPermission,
     getCurrentWindowTabCandidates,
     '未授予读取标签页权限，仍可手动填写网址。',
@@ -56,6 +77,7 @@ function loadOpenBrowserTabs() {
 
 function loadMostVisitedSites() {
   return loadCandidates(
+    'topSites',
     requestMostVisitedSitesPermission,
     getMostVisitedSiteCandidates,
     '未授予读取常用网站权限，仍可手动填写网址。',
@@ -63,14 +85,39 @@ function loadMostVisitedSites() {
   )
 }
 
-function importSelectedTab() {
+async function importSelectedTab() {
   const candidate = candidates.value.find((tab) => tab.id === selectedId.value)
-  if (candidate) emit('select', candidate)
+  const source = dataSource.value
+  if (!candidate || !source) return
+  const sequence = requestSequence
+  let granted = false
+  try {
+    granted = source === 'tabs' ? await hasBrowserTabsPermission() : await hasMostVisitedSitesPermission()
+  } catch {
+    granted = false
+  }
+  if (!isActive || sequence !== requestSequence || source !== dataSource.value) return
+  if (!granted) {
+    clearRevokedSource(source, source === 'tabs'
+      ? '读取标签页权限已关闭，仍可手动填写网址。'
+      : '读取常用网站权限已关闭，仍可手动填写网址。')
+    return
+  }
+  if (candidates.value.some((item) => item.id === candidate.id) && selectedId.value === candidate.id) emit('select', candidate)
 }
+
+const stopTabsPermissionRevocation = subscribeToBrowserTabsPermissionRevocations(() => {
+  clearRevokedSource('tabs', '读取标签页权限已关闭，仍可手动填写网址。')
+})
+const stopTopSitesPermissionRevocation = subscribeToMostVisitedSitesPermissionRevocations(() => {
+  clearRevokedSource('topSites', '读取常用网站权限已关闭，仍可手动填写网址。')
+})
 
 onBeforeUnmount(() => {
   isActive = false
   requestSequence += 1
+  stopTabsPermissionRevocation()
+  stopTopSitesPermissionRevocation()
 })
 </script>
 

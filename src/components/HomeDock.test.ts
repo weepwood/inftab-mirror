@@ -4,6 +4,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LauncherItem } from '../types'
 import HomeDock from './HomeDock.vue'
+import { applyDockDrop } from '../data/dockDrop'
 
 let wrapper: VueWrapper | undefined
 
@@ -248,6 +249,32 @@ it('uses layout geometry instead of a transformed slot for drag insertion', asyn
   expect(target.classList.contains('dock-drop-after')).toBe(true)
   await wrapper.findAll('.home-dock-entry')[1]!.trigger('drop', { clientX: 180 })
   expect(wrapper.emitted('reorder')).toEqual([['weather', 'mail', true]])
+})
+
+it('moves a dock drag to the blank end and announces a self-drop without changing order', async () => {
+  let dockIds = ['weather', 'mail']
+  const mail = { ...item, id: 'mail', title: '邮件' }
+  wrapper = mount(HomeDock, {
+    props: {
+      items: [item, mail],
+      dockDrop: (sourceId, targetId, after) => {
+        const result = applyDockDrop(dockIds, sourceId, targetId, after)
+        dockIds = result.dockItemIds
+        return result
+      },
+    },
+  })
+
+  await wrapper.get('[data-dock-item-id="weather"]').trigger('dragstart')
+  await wrapper.get('.home-dock-track').trigger('drop')
+  expect(dockIds).toEqual(['mail', 'weather'])
+  expect(wrapper.get('[role="status"]').text()).toBe('已调整天气在 Dock 中的位置。')
+
+  await wrapper.get('[data-dock-item-id="weather"]').trigger('dragstart')
+  await wrapper.get('[data-dock-item-id="weather"]').trigger('dragover')
+  await wrapper.get('.home-dock-entry').trigger('drop')
+  expect(dockIds).toEqual(['mail', 'weather'])
+  expect(wrapper.get('[role="status"]').text()).toBe('已保持天气在 Dock 中的原顺序。')
 })
 
 it('restores focus lost during a keyed move even with reduced motion', async () => {

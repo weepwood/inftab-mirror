@@ -1,6 +1,6 @@
 import type { LayoutEditorDraft } from '../data/layoutEditor'
 import type { ShortcutBatch } from '../data/workspaceTools'
-import { useStoredState } from './useStoredState'
+import { useStoredState, type StoredStateReadStatus } from './useStoredState'
 import { computed, watch } from 'vue'
 import { watchDeferredReference } from './watchDeferredReference'
 import { defaultLauncherOrder, defaultPreferences, defaultShortcuts, launcherItems } from '../data/defaults'
@@ -17,16 +17,30 @@ import { defaultHomeWorkspace, defaultHomeWorkspaceId, sanitizeActiveHomeWorkspa
 import type { CountdownItem, CustomSearchEngine, Habit, Note, Preferences, Shortcut, ShortcutFolder, TodoItem } from '../types'
 import { createLocalId } from '../data/createId'
 import { truncateCodePoints } from '../data/text'
+import { isRecord, isValidRecordId } from '../data/validation'
 
 export function useLocalWorkspace() {
-  const preferences = useStoredState<Preferences>('inftab.preferences.v1', defaultPreferences, sanitizePreferences)
-  const shortcuts = useStoredState<Shortcut[]>('inftab.shortcuts.v1', defaultShortcuts, sanitizeShortcuts)
+  const preferences = useStoredState<Preferences>('inftab.preferences.v1', defaultPreferences, sanitizePreferences, { validateExternalValue: isRecord })
+  let shortcutReadStatus: StoredStateReadStatus = 'missing'
+  const shortcuts = useStoredState<Shortcut[]>('inftab.shortcuts.v1', defaultShortcuts, sanitizeShortcuts, {
+    validateExternalValue: Array.isArray,
+    onInitialRead: (status) => { shortcutReadStatus = status },
+  })
+  const shortcutsAreTrusted = () => shortcutReadStatus === 'missing' || shortcutReadStatus === 'valid'
   const folders = useStoredState<ShortcutFolder[]>(
     'inftab.folders.v1',
     [],
+    // Folder events can legitimately arrive before their shortcut event. The
+    // workspace watcher performs the authoritative cleanup once both are known.
     (value) => sanitizeFolders(value, shortcuts.value, { preserveUnknownShortcuts: true }),
+    { validateExternalValue: Array.isArray },
   )
-  const launcherOrder = useStoredState<string[]>('inftab.launcher-order.v1', defaultLauncherOrder, (value) => sanitizeLauncherOrder(value, shortcuts.value, folders.value))
+  const launcherOrder = useStoredState<string[]>(
+    'inftab.launcher-order.v1',
+    defaultLauncherOrder,
+    (value) => sanitizeLauncherOrder(value, shortcuts.value, folders.value, { preserveUnknownShortcuts: !shortcutsAreTrusted() }),
+    { validateExternalValue: Array.isArray },
+  )
   const builtInLauncherIds = launcherItems.map((item) => item.id)
 
   const homeWorkspaces = useStoredState<HomeWorkspace[]>(
@@ -36,12 +50,14 @@ export function useLocalWorkspace() {
     {
       clearFallback: [defaultHomeWorkspace(defaultLauncherOrder)],
       resolveConcurrentChanges: (current, previous, external, mergeDefault, mergeHomeWorkspaceChanges) => mergeHomeWorkspaceChanges(builtInLauncherIds, current, previous, external, mergeDefault),
+      validateExternalValue: Array.isArray,
     },
   )
   const activeHomeWorkspaceId = useStoredState<string>(
     'inftab.active-home-workspace.v1',
     defaultHomeWorkspaceId,
     (value) => typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : defaultHomeWorkspaceId,
+    { validateExternalValue: isValidRecordId },
   )
   const initialActiveHomeWorkspaceId = sanitizeActiveHomeWorkspaceId(activeHomeWorkspaceId.value, homeWorkspaces.value)
   if (initialActiveHomeWorkspaceId !== activeHomeWorkspaceId.value) activeHomeWorkspaceId.value = initialActiveHomeWorkspaceId
@@ -51,15 +67,16 @@ export function useLocalWorkspace() {
     () => sanitizeActiveHomeWorkspaceId(activeHomeWorkspaceId.value, homeWorkspaces.value),
   )
   watch(homeWorkspaces, reconcileActiveHomeWorkspace, { flush: 'sync' })
-  const todos = useStoredState<TodoItem[]>('inftab.todos.v1', [], sanitizeTodos)
-  const habits = useStoredState<Habit[]>('inftab.habits.v1', [], sanitizeHabits)
-  const countdowns = useStoredState<CountdownItem[]>('inftab.countdowns.v1', [], sanitizeCountdowns)
-  const notes = useStoredState<Note[]>('inftab.notes.v1', [], sanitizeNotes)
-  const customSearchEngines = useStoredState<CustomSearchEngine[]>('inftab.custom-search-engines.v1', [], sanitizeCustomSearchEngines)
+  const todos = useStoredState<TodoItem[]>('inftab.todos.v1', [], sanitizeTodos, { validateExternalValue: Array.isArray })
+  const habits = useStoredState<Habit[]>('inftab.habits.v1', [], sanitizeHabits, { validateExternalValue: Array.isArray })
+  const countdowns = useStoredState<CountdownItem[]>('inftab.countdowns.v1', [], sanitizeCountdowns, { validateExternalValue: Array.isArray })
+  const notes = useStoredState<Note[]>('inftab.notes.v1', [], sanitizeNotes, { validateExternalValue: Array.isArray })
+  const customSearchEngines = useStoredState<CustomSearchEngine[]>('inftab.custom-search-engines.v1', [], sanitizeCustomSearchEngines, { validateExternalValue: Array.isArray })
   const activeNoteId = useStoredState<string>(
     'inftab.active-note.v1',
     '',
     (value) => typeof value === 'string' && value.length > 0 && value.length <= 128 ? value : '',
+    { validateExternalValue: (value) => value === '' || isValidRecordId(value) },
   )
   const initialActiveNoteId = sanitizeActiveNoteId(activeNoteId.value, notes.value)
   if (initialActiveNoteId !== activeNoteId.value) activeNoteId.value = initialActiveNoteId
@@ -75,8 +92,8 @@ export function useLocalWorkspace() {
   } catch {
     // Fall back to the default city when browser storage is unavailable.
   }
-  const weatherCity = useStoredState<string>('inftab.weather-city.v1', previousWeatherCity, sanitizeWeatherCity)
-  const focusTimer = useStoredState('inftab.focus-timer.v1', defaultFocusTimerState, sanitizeFocusTimerState, { mergeConcurrentChanges: false })
+  const weatherCity = useStoredState<string>('inftab.weather-city.v1', previousWeatherCity, sanitizeWeatherCity, { validateExternalValue: (value) => typeof value === 'string' })
+  const focusTimer = useStoredState('inftab.focus-timer.v1', defaultFocusTimerState, sanitizeFocusTimerState, { mergeConcurrentChanges: false, validateExternalValue: isRecord })
 
   let focusTimerActionQueue = Promise.resolve()
   function enqueueFocusTimerAction(action: (helpers: typeof import('../data/focusTimer')) => void) {
@@ -119,6 +136,12 @@ export function useLocalWorkspace() {
   }
 
   watch([shortcuts, folders], ([currentShortcuts, currentFolders], [previousShortcuts]) => {
+    if (!shortcutsAreTrusted()) {
+      // Do not let fallback shortcuts erase valid folder, order, or Dock links.
+      // A later explicit shortcut edit or storage event makes the data trusted.
+      if (previousShortcuts === undefined || currentShortcuts === previousShortcuts) return
+      shortcutReadStatus = 'valid'
+    }
     const cleanFolders = sanitizeFolders(currentFolders, currentShortcuts, {
       preserveUnknownShortcuts: currentShortcuts === previousShortcuts,
     })
@@ -156,9 +179,26 @@ export function useLocalWorkspace() {
   )
   watch(customSearchEngines, reconcileSelectedSearchEngine, { flush: 'sync' })
 
-  shortcuts.value = migrateLegacyShortcuts(shortcuts.value)
+  if (shortcutsAreTrusted()) {
+    const migratedShortcuts = migrateLegacyShortcuts(shortcuts.value)
+    if (migratedShortcuts !== shortcuts.value) shortcuts.value = migratedShortcuts
+  }
 
-  const { createHomeWorkspace, renameHomeWorkspace, moveHomeWorkspace, removeHomeWorkspace, saveShortcut, addShortcuts, removeShortcut, saveFolder, removeFolder, setVisibleLauncherOrder, reorderLauncherItems } = createLauncherActions({ preferences, shortcuts, folders, launcherOrder, homeWorkspaces, activeHomeWorkspaceId, builtInLauncherIds })
+  const persistMissingShortcutsAfterFolderSave = () => {
+    if (shortcutReadStatus !== 'missing') return
+    shortcutReadStatus = 'valid'
+    shortcuts.value = [...shortcuts.value]
+  }
+  const { createHomeWorkspace, renameHomeWorkspace, moveHomeWorkspace, removeHomeWorkspace, saveShortcut, addShortcuts, removeShortcut, saveFolder, removeFolder, setVisibleLauncherOrder, reorderLauncherItems } = createLauncherActions({
+    preferences,
+    shortcuts,
+    folders,
+    launcherOrder,
+    homeWorkspaces,
+    activeHomeWorkspaceId,
+    builtInLauncherIds,
+    onFolderSaved: persistMissingShortcutsAfterFolderSave,
+  })
 
   const { addTodo, toggleTodo, updateTodo, removeTodo, clearCompletedTodos, addHabit, updateHabit, toggleHabitToday, removeHabit, addCountdown, updateCountdown, removeCountdown, addNote, updateNote, removeNote } = createProductivityActions({ todos, habits, countdowns, notes, activeNoteId })
 

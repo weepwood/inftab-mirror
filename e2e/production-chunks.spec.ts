@@ -94,6 +94,30 @@ test('loads the panel plugin registry only after a panel is opened', async ({ pa
   expect(registryRequests).toHaveLength(1)
 })
 
+test('daily backups leave settings and recovery lazy until the user opens settings', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', (request) => {
+    const asset = /\/assets\/(backup-history|settings-tools|workspace-recovery)-[\w-]+\.(js|css)$/.exec(new URL(request.url()).pathname)
+    if (asset) requests.push(`${asset[1]}.${asset[2]}`)
+  })
+  await page.reload()
+  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  // Wait past the idle timer without creating an empty database ahead of the app.
+  await expect.poll(() => requests).toContain('backup-history.js')
+  await page.waitForFunction(async () => (await indexedDB.databases()).some(db => db.name === 'inftab-backup-history'))
+  expect(requests).toEqual(['backup-history.js'])
+
+  await page.locator('.home-actions').getByRole('button', { name: '打开设置', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: '设置', exact: true })
+  await panel.getByRole('button', { name: '数据', exact: true }).click()
+  await panel.getByRole('button', { name: '打开数据管理' }).click()
+  const daily = panel.locator('.manager-history').filter({ hasText: '自动' })
+  await expect(daily).toHaveCount(1)
+  await daily.getByRole('button', { name: '预览' }).click()
+  await expect(panel.locator('.manager-preview')).toContainText('恢复点：')
+  expect(requests.sort()).toEqual(['backup-history.js', 'settings-tools.css', 'settings-tools.js', 'workspace-recovery.js'])
+})
+
 test('offline tools share a lazy chunk without adding homepage requests', async ({ page }) => {
   const toolRequests: string[] = []
   page.on('request', (request) => {
