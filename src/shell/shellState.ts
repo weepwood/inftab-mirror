@@ -10,6 +10,8 @@ export const useDockPreview = () => inject(dockPreview, ref())
 
 export type Surface = 'desktop' | 'launchpad' | 'minimal'
 
+export const primaryModifier = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+
 // A missing key and an explicit legacy "classic" choice are different.
 // These are hints only. Switching surfaces never writes either storage key.
 export function initialSurface(): Surface {

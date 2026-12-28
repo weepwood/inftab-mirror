@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { DesktopLayout } from '../desktop/layout'
 import { lazyPluginComponent, retryAsyncLoad } from '../plugins/asyncComponent'
@@ -16,12 +16,13 @@ import { createLocalId } from '../data/createId'
 import { truncateCodePoints } from '../data/text'
 import { normalizeWebUrl } from '../data/urls'
 import type { LauncherSearchMatch } from '../data/launcherSearch'
-import { launcherPanelRoutes, shortcutPanelRoutes } from '../plugins/routes'
+import { launcherPanel } from '../plugins/routes'
 import type { PanelId, PanelPluginContext } from '../plugins/registry'
 import type { HomeWidgetId, HomeWidgetSize, LauncherItem, Shortcut, ShortcutFolder } from '../types'
 
 import { compactShell, dockPreview, hasWindowSession, initialSurface, type Surface } from './shellState'
-import type { DesktopWindow, WindowRequest } from '../desktop/windowManager'
+import type { NotificationGroups } from './NotificationCenter.vue'
+import type { DesktopWindow, WindowApp, WindowRequest, WindowView } from '../desktop/windowManager'
 
 const lazyHome = (loader: Parameters<typeof lazyPluginComponent>[0], name: string, retry = false) => lazyPluginComponent(loader, '正在加载' + name + '…', name + (retry ? '暂时无法加载，请重试。' : '暂时无法加载。'))
 
@@ -33,15 +34,17 @@ const ClockWidget = lazyHome(() => import('../components/ClockWidget.vue'), '时
 const DesktopWindows = lazyHome(() => import('../desktop/DesktopWindows.vue'), '桌面窗口', true)
 const windowRequest = shallowRef<WindowRequest>()
 let windowSequence = 0
-const overviewRequest = ref(0)
+const overviewRequest = shallowRef<{ app?: WindowApp }>()
 const overviewOpen = ref(false)
 const restoreWindows = hasWindowSession()
-const runningWindows = shallowRef<DesktopWindow[]>([])
+const running = shallowRef<WindowView>()
+const launched = shallowRef<DesktopWindow>()
 const recoveryPending = ref(false)
 const DesktopRecovery = lazyHome(() => import('./DesktopRecovery.vue'), '事务恢复', true)
 const finderOperationError = ref('')
 const desktopHistory = shallowRef({undo:false,redo:false})
 const MenuBar = defineAsyncComponent(() => import('./MenuBar.vue'))
+const NotificationCenter = lazyHome(() => import('./NotificationCenter.vue'), '通知中心', true)
 const DesktopShell = lazyHome(() => import('../desktop/DesktopShell.vue'), '自由桌面', true)
 const Launchpad = lazyHome(() => import('./Launchpad.vue'), 'Launchpad', true)
 const homeRequest = ref(0)
@@ -61,7 +64,7 @@ const {
   shortcuts, folders, launcherOrder, applyShortcutBatch,
   homeWorkspaces, activeHomeWorkspaceId, saveHomeLayout,
   createHomeWorkspace, renameHomeWorkspace, moveHomeWorkspace,
-  todos, addTodo, toggleTodo, updateTodo, removeTodo, clearCompletedTodos,
+  todos, addTodo, updateTodo, removeTodo, clearCompletedTodos,
   habits, addHabit, updateHabit, toggleHabitToday, removeHabit,
   countdowns, addCountdown, updateCountdown, removeCountdown,
   notes, activeNoteId, addNote, updateNote, removeNote,
@@ -82,6 +85,35 @@ const effectiveTheme = computed(() => preferences.value.themeMode === 'system'
 watch(() => preferences.value.themePalette, (palette) => { document.documentElement.dataset.themePalette = palette }, { immediate: true })
 watch(() => preferences.value.customTheme, theme => applyCustomTheme(document.documentElement, theme), { immediate: true })
 const spotlight = ref<'spotlight' | 'find'>()
+const notificationsOpen = ref(false)
+const notificationTrigger = ref<HTMLButtonElement>()
+const widgetColumn = ref<HTMLElement>()
+const alertColumn = ref<HTMLElement>()
+// Session history is deliberately separate from live, actionable save errors.
+const notifications = reactive<NotificationGroups>(new Map())
+function notify(panel: PanelId, text: string, targetId?: string) {
+  const messages = notifications.get(panel) ?? []
+  const time = new Date().toTimeString().slice(0, 5)
+  notifications.delete(panel)
+  notifications.set(panel, [{ text, targetId, time }, ...messages.slice(0, 2)])
+}
+function toggleTodo(id: string) {
+  workspace.toggleTodo(id)
+  const task = todos.value.find(item => item.id === id)
+  if (task) notify('todos', (task.done ? '已完成' : '已恢复') + ' · ' + task.title, id)
+}
+watch(focusTimer, (current, previous) => {
+  if (previous.endsAt && previous.endsAt <= Date.now() && current.phase !== previous.phase)
+    notify('focus-timer', current.phase === 'focus' ? '休息结束' : '已完成一轮专注')
+})
+function closeNotifications() {
+  notificationsOpen.value = false
+  void nextTick(() => notificationTrigger.value?.focus())
+}
+function clearNotifications(id?: PanelId) {
+  if (id) notifications.delete(id)
+  else notifications.clear()
+}
 const pendingBackup = shallowRef<import('../data/backup').WorkspaceBackup>()
 const layoutEditorOpen = ref(false)
 const motion = window.matchMedia?.('(prefers-reduced-motion: no-preference)')
@@ -101,14 +133,16 @@ const shortcutSaveError = ref('')
 const coarsePointer = window.matchMedia?.('(pointer: coarse)')
 const readViewport = () => ({ width: window.innerWidth, height: window.innerHeight, coarse: coarsePointer?.matches })
 const viewport = ref(readViewport())
+const desktopLayer = ref<HTMLElement>()
+const spaceContent = ref<HTMLElement>()
+let spaceAnimations: { element: HTMLElement; animation: Animation }[] = []
 const {
   compact, activeHomeWorkspace, launchpadPreferences, layoutColumns,
-  availableLauncherItems, allLauncherItems, folderPreviewItems, homeDockItems, launcherById,
+  availableLauncherItems, allLauncherItems, folderPreviewItems, homeDockItems, dockFolderItems, launcherById,
 } = useLauncherItems(workspace, viewport)
 provide(compactShell, compact)
 provide(dockPreview, shallowRef())
-const desktopCovered = computed(() => overviewOpen.value || (compact.value &&
-  runningWindows.value.some(w => w.spaceId === activeHomeWorkspaceId.value && !w.minimized)))
+const desktopCovered = computed(() => overviewOpen.value || (compact.value && !!running.value?.active))
 const { toggleDockItem, dockLauncherItem, reorderItems, moveLauncherItemByKeyboard } = useShellActions(workspace, allLauncherItems)
 const shortcutLimitReached = computed(() => !shortcutDraft.value?.id && shortcuts.value.length >= 500)
 const folderLimitReached = computed(() => !activeFolder.value && folders.value.length >= 500)
@@ -209,10 +243,10 @@ const [, finishShortcutClose] = trackOverlay(shortcutDialog)
 const [confirmPresent, finishConfirmLeave] = trackOverlay(pendingDestructiveAction)
 const launchpadPresent = ref(Boolean(launchpadOpen.value))
 let launchpadTrigger: Element | null = null
-let pendingOverview = false
+let pendingOverview: typeof overviewRequest.value
 watch(launchpadOpen, value => {
   if (value) {
-    pendingOverview = false
+    pendingOverview = undefined
     launchpadTrigger = document.activeElement
     launchpadPresent.value = true
   } else if (!launchpadTransitionCss) launchpadPresent.value = false
@@ -223,8 +257,8 @@ function finishLaunchpadLeave() {
   const trigger = launchpadTrigger
   launchpadTrigger = null
   if (pendingOverview) {
-    pendingOverview = false
-    if (!desktopBlocked.value) overviewRequest.value++
+    if (!desktopBlocked.value) overviewRequest.value = pendingOverview
+    pendingOverview = undefined
     return
   }
   void nextTick(() => {
@@ -235,7 +269,7 @@ function finishLaunchpadLeave() {
   })
 }
 const overlayOpen = computed(() => backupPresent.value || folderPresent.value || confirmPresent.value || shortcutDialog.value
-  || !!spotlight.value || layoutEditorOpen.value || recoveryPending.value)
+  || !!spotlight.value || notificationsOpen.value || layoutEditorOpen.value || recoveryPending.value)
 const desktopBlocked = computed(() => overlayOpen.value || launchpadPresent.value || surface.value !== 'desktop' || webSearch.value)
 function saveDesktopLayout(layout: DesktopLayout) {
   homeWorkspaces.value = homeWorkspaces.value.map(w => w.id === activeHomeWorkspaceId.value ? {...w,desktop:layout} : w)
@@ -322,6 +356,40 @@ function openPanel(id: PanelId, targetId?: string) {
 function switchDesktopWorkspace(id: string) {
   if(homeWorkspaces.value.some(w=>w.id===id))activeHomeWorkspaceId.value=id
 }
+function stopSpaceMotion() {
+  for (const { element, animation } of spaceAnimations) {
+    const transform = getComputedStyle(element).transform
+    animation.cancel()
+    if (transform && transform !== 'none') element.style.transform = transform
+  }
+  spaceAnimations = []
+}
+function switchSpaceMotion(id: string, previous?: string) {
+  if (!previous || id === previous) return
+  const from = homeWorkspaces.value.findIndex(space => space.id === previous)
+  const to = homeWorkspaces.value.findIndex(space => space.id === id)
+  const targets = [spaceContent.value, desktopLayer.value?.querySelector<HTMLElement>('.desktop-windows')].filter((element): element is HTMLElement => !!element)
+  stopSpaceMotion()
+  if (from < 0 || to < 0 || from === to || !window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+    targets.forEach(element => { element.style.transform = '' })
+    return
+  }
+  const start = `translateX(${to > from ? 100 : -100}%)`
+  for (const element of targets) {
+    const transform = getComputedStyle(element).transform
+    element.style.transform = !transform || transform === 'none' ? start : transform
+    if (!element.animate) { element.style.transform = ''; continue }
+    const animation = element.animate([{ transform: element.style.transform }, { transform: 'translateX(0)' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
+    animation.onfinish = () => {
+      const index = spaceAnimations.findIndex(item => item.animation === animation)
+      if (index < 0) return
+      spaceAnimations.splice(index, 1)
+      element.style.transform = ''
+    }
+    spaceAnimations.push({ element, animation })
+  }
+}
+watch(activeHomeWorkspaceId, switchSpaceMotion)
 function openFinder(folderId?: string) {
   const owner=folderId?homeWorkspaces.value.find(w=>w.itemIds.includes(folderId)):undefined
   requestWindow({ workspaceId: owner?.id ?? activeHomeWorkspaceId.value, folderId })
@@ -347,6 +415,9 @@ function setRecoveryPending(pending: boolean) {
 function activateWindow(id: number) {
   requestWindow({ workspaceId: activeHomeWorkspaceId.value, windowId: id })
 }
+function quitApplication(quit: WindowApp) {
+  requestWindow({ workspaceId: activeHomeWorkspaceId.value, quit })
+}
 async function desktopMutation(action: import('../desktop/ownership').DesktopMutation) {
   try {
     const { applyDesktopMutation, desktopHistoryAvailability } = await import('../desktop/desktopOperations')
@@ -359,13 +430,10 @@ function finderMembership(item: LauncherItem, folderId: string | null) {
   if(item.shortcut)void desktopMutation({kind:'membership',ids:[item.id],folderId})
 }
 function openItem(item: LauncherItem, event?: MouseEvent) {
+  const panel = launcherPanel(item)
   if (item.folder) openFolderEditor(item.folder)
-  else if (item.action) openPanel(launcherPanelRoutes[item.action])
-  else if (item.shortcut) {
-    const panel = shortcutPanelRoutes[item.shortcut.id]
-    if (panel) openPanel(panel, item.id === 'wallpapers' ? 'wallpaper' : undefined)
-    else openWebUrl(item.shortcut.url, preferences.value.openShortcutsInNewTab, event)
-  }
+  else if (panel) openPanel(panel, item.id === 'wallpapers' ? 'wallpaper' : undefined)
+  else if (item.shortcut) openWebUrl(item.shortcut.url, preferences.value.openShortcutsInNewTab, event)
 }
 
 function openFinderFolderEditor(workspaceId: string, parentId?:string) {
@@ -524,6 +592,7 @@ async function downloadBackup() {
   try {
     const { downloadWorkspaceBackup } = await retryAsyncLoad(() => import('../data/downloadBackup'))
     downloadWorkspaceBackup(createBackup())
+    notify('settings', '已发起备份下载', 'data')
     backupExportError.value = ''
     storageError.value = ''
   } catch (error) {
@@ -555,14 +624,15 @@ async function applyHomeLayout(draft: LayoutEditorDraft) {
   return error
 }
 
-function requestOverview() {
+function requestOverview(app?: WindowApp) {
   showDesktop()
   // DesktopWindows rejects requests while the leaving Launchpad keeps it inert.
-  if (launchpadPresent.value) pendingOverview = true
-  else overviewRequest.value++
+  if (launchpadPresent.value) pendingOverview = { app }
+  else overviewRequest.value = { app }
 }
 function showDesktop() {
-  pendingOverview = false
+  notificationsOpen.value = false
+  pendingOverview = undefined
   dismissSearch()
   surface.value = 'desktop'
 }
@@ -622,7 +692,8 @@ async function runCommand(id: string) {
 function handleKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || isComposingKey(event) || confirmPresent.value || recoveryPending.value) return
   if (event.key === 'Escape') {
-    if (layoutEditorOpen.value) layoutEditorOpen.value = false
+    if (notificationsOpen.value) closeNotifications()
+    else if (layoutEditorOpen.value) layoutEditorOpen.value = false
     else if (spotlight.value) spotlight.value = undefined
     else if (backupPresent.value) pendingBackup.value = undefined
     else if (shortcutDialog.value) {
@@ -751,6 +822,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  stopSpaceMotion()
   historyDisposed = true
   if (historyTimer !== undefined) clearTimeout(historyTimer)
   applyCustomTheme(document.documentElement)
@@ -779,41 +851,54 @@ onBeforeUnmount(() => {
     <a class="skip-link" :inert="overlayOpen || overviewOpen || undefined" href="#main-content">跳到快捷入口</a>
     <h1 class="visually-hidden">Infinity 新标签页</h1>
     <div class="background-shade"></div>
-    <MenuBar v-if="!minimalMode" :preferences="preferences" :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
+    <MenuBar v-if="!minimalMode" :view="running" @activate="activateWindow" :preferences="preferences" :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
       <button type="button" class="home-workspace-trigger mission-control-trigger" :aria-label="`打开 Mission Control，当前：${activeHomeWorkspace.name}`" :aria-expanded="overviewOpen" aria-haspopup="dialog" title="Mission Control (F3)" @click="runCommand('desktop:overview')"><span>{{ activeHomeWorkspace.name }}</span></button>
-      <template #clock><ClockWidget v-if="preferences.showClock" /></template>
+      <template #clock>
+        <button ref="notificationTrigger" class="notification-trigger" :class="{ 'has-notices': notifications.size }"
+          aria-label="打开通知中心" title="通知中心" aria-haspopup="dialog"
+          :aria-expanded="notificationsOpen" @click="notificationsOpen = true">
+          <ClockWidget v-if="preferences.showClock" />
+          <template v-else>通知</template>
+        </button>
+      </template>
     </MenuBar>
 
     <section id="main-content" :inert="overlayOpen || undefined" tabindex="-1">
-      <div class="desktop-layer" :inert="desktopBlocked || undefined" :class="{ concealed: surface !== 'desktop' }">
-        <HomeWidgetShelf
-          v-if="preferences.homeWidgetIds.length" :inert="desktopCovered || undefined"
-          :widget-ids="preferences.homeWidgetIds"
-          :widget-sizes="preferences.homeWidgetSizes"
-          :context="homeWidgetContext"
-          @open="openPanel"
-          @remove="removeHomeWidget"
-          @reorder="reorderHomeWidgets"
-          @resize="resizeHomeWidget"
-        />
-        <DesktopShell :key="activeHomeWorkspaceId" :workspace-id="activeHomeWorkspaceId" :workspaces="homeWorkspaces" :items="allLauncherItems"
-          :layout="activeHomeWorkspace.desktop" :show-names="launchpadPreferences.showNames" :pinned="preferences.dockItemIds" :dock-drop="dockLauncherItem"
-          :blocked="desktopBlocked || desktopCovered" :inert="desktopCovered || undefined" @layout="saveDesktopLayout"
-          @order="workspace.setVisibleLauncherOrder" @open="desktopOpen" @edit="editLauncherItem"
-          @finder="openFinder()" @create="openFolderEditor()" @remove="removeLauncherItem" @membership="finderMembership"
-          @run="runCommand" @pin="toggleDockItem" @delete-batch="deleteDesktopSelection" @move-workspace="moveDesktopSelection" @membership-batch="membershipDesktopSelection" />
+      <div ref="desktopLayer" class="desktop-layer" :inert="desktopBlocked || undefined" :class="{ concealed: surface !== 'desktop' }">
+        <div ref="spaceContent" class="space-content">
+          <div v-if="widgetColumn && preferences.homeWidgetIds.length" class="widget-placeholder" />
+          <Teleport :to="widgetColumn" :disabled="!widgetColumn">
+            <HomeWidgetShelf
+              v-if="preferences.homeWidgetIds.length" :inert="!widgetColumn && desktopCovered || undefined"
+              :widget-ids="preferences.homeWidgetIds"
+              :widget-sizes="preferences.homeWidgetSizes"
+              :context="homeWidgetContext"
+              @open="openPanel"
+              @remove="removeHomeWidget"
+              @reorder="reorderHomeWidgets"
+              @resize="resizeHomeWidget"
+            />
+          </Teleport>
+          <DesktopShell :workspace-id="activeHomeWorkspaceId" :workspaces="homeWorkspaces" :items="allLauncherItems"
+            :layout="activeHomeWorkspace.desktop" :show-names="launchpadPreferences.showNames" :pinned="preferences.dockItemIds" :dock-drop="dockLauncherItem"
+            :blocked="desktopBlocked || desktopCovered" :inert="desktopCovered || undefined" @layout="saveDesktopLayout"
+            @order="workspace.setVisibleLauncherOrder" @open="desktopOpen" @edit="editLauncherItem"
+            @finder="openFinder()" @create="openFolderEditor()" @remove="removeLauncherItem" @membership="finderMembership"
+            @run="runCommand" @pin="toggleDockItem" @delete-batch="deleteDesktopSelection" @move-workspace="moveDesktopSelection" @membership-batch="membershipDesktopSelection" />
+        </div>
         <DesktopWindows v-if="restoreWindows || windowRequest || overviewRequest" :blocked="desktopBlocked"
           :request="windowRequest" :context="panelContext" :overview-request="overviewRequest" :history="desktopHistory"
           :items="availableLauncherItems" :workspaces="homeWorkspaces" :workspace-id="activeHomeWorkspaceId" :dark="effectiveTheme==='dark'"
           :wallpaper="preferences.customWallpaper.trim() || preferences.wallpaper"
           @open="openItem" @edit="editLauncherItem" @remove="removeLauncherItem" :mutate="desktopMutation"
-          @switch-workspace="switchDesktopWorkspace" @running="runningWindows=$event" @create="openFinderFolderEditor"
+          @switch-workspace="switchDesktopWorkspace" @running="running=$event" @launch="launched=$event" @create="openFinderFolderEditor"
           :save-space="saveMissionSpace" @move-space="moveHomeWorkspace" @remove-space="requestHomeWorkspaceRemoval"
           @overview-change="overviewOpen = $event" @edit-layout="openLayoutEditor" />
       </div>
       <Transition name="launchpad" :css="launchpadTransitionCss" @after-leave="finishLaunchpadLeave">
         <Launchpad v-if="launchpadOpen" :key="[activeHomeWorkspaceId,homeRequest].join()" :blocked="overlayOpen || webSearch || !launchpadOpen"
-          :items="allLauncherItems" :preferences="launchpadPreferences" :columns="layoutColumns"
+          :items="allLauncherItems" :search-items="availableLauncherItems" :workspace="activeHomeWorkspace" :folders="folders"
+          :preferences="launchpadPreferences" :columns="layoutColumns"
           :folder-shortcuts="folderPreviewItems" :dock-drop="dockLauncherItem"
           @close="showDesktop" @open="openItem" @create="openShortcutDialog()" @edit="editLauncherItem"
           @remove="removeLauncherItem" @toggle-dock="toggleDockItem" @reorder="reorderItems" @move-by-keyboard="moveLauncherItemByKeyboard" />
@@ -838,18 +923,29 @@ onBeforeUnmount(() => {
       />
     </section>
 
-    <HomeDock v-if="!minimalMode" :blocked="overlayOpen || overviewOpen" :items="homeDockItems" :launcher-by-id="launcherById" :windows="runningWindows" :launchpad="launchpadOpen"
+    <HomeDock v-if="!minimalMode" :blocked="overlayOpen || overviewOpen" :items="homeDockItems" :launcher-by-id="launcherById" :view="running" :launched="launched" :pinned="preferences.dockItemIds" :launchpad="launchpadOpen"
       :magnification-enabled="!compact && preferences.dockMagnification" :icon-size="preferences.dockFollowLauncherSize ? launchpadPreferences.iconSize : preferences.dockIconSize"
       :icon-gap="preferences.dockIconGap" :dark-theme="effectiveTheme === 'dark'" :auto-hide="preferences.dockAutoHide"
-      :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" />
-    <DesktopRecovery :operation-error="finderOperationError" :mutate="desktopMutation" @dismiss-error="finderOperationError=''"
-      @pending="setRecoveryPending" @error="storageError=$event" @backup="downloadBackup" />
+      :folder-items="dockFolderItems" :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" @overview="requestOverview" @quit="quitApplication" />
+    <Teleport :to="alertColumn" :disabled="!alertColumn">
+      <DesktopRecovery :operation-error="finderOperationError" :mutate="desktopMutation" @dismiss-error="finderOperationError=''"
+        @pending="setRecoveryPending" @error="storageError=$event" @backup="downloadBackup" />
+      <div v-if="storageError" :inert="overlayOpen && !notificationsOpen || undefined" class="storage-error-toast" role="alert">
+        <span>{{ storageError }}</span>
+        <button class="storage-error-export" type="button" @click="downloadBackup">导出备份</button>
+        <button class="storage-error-dismiss" type="button" aria-label="关闭保存提示" @click="storageError = ''">×</button>
+      </div>
+    </Teleport>
 
-    <div v-if="storageError" :inert="overlayOpen || undefined" class="storage-error-toast" role="alert">
-      <span>{{ storageError }}</span>
-      <button class="storage-error-export" type="button" @click="downloadBackup">导出备份</button>
-      <button class="storage-error-dismiss" type="button" aria-label="关闭保存提示" @click="storageError = ''">×</button>
-    </div>
+    <dialog v-if="notificationsOpen" class="notification-center" aria-label="通知中心"
+      @vue:mounted="showModal($event.el)" @keydown="handleOverlayKeydown" @cancel.prevent="closeNotifications" @click.self="closeNotifications">
+      <NotificationCenter :timer="focusTimer" :groups="notifications" @open="openPanel" @close="closeNotifications" @clear="clearNotifications">
+        <template #alerts><div ref="alertColumn" class="notification-alerts" /></template>
+        <div ref="widgetColumn" />
+        <button v-if="!preferences.homeWidgetIds.length" class="notification-widgets"
+          @click="openPanel('settings', 'components')">添加小组件</button>
+      </NotificationCenter>
+    </dialog>
 
     <HomeLayoutEditor v-if="layoutEditorOpen" :workspace="activeHomeWorkspace" :preferences="preferences" :save="applyHomeLayout"
       @close="layoutEditorOpen = false" @vue:unmounted="finishLayoutClose" />

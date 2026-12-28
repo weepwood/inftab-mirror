@@ -33,6 +33,7 @@ export interface HomeWidgetContextById {
   'history-summary': { openInNewTab: boolean }
   'news-summary': NoContext
   'top-sites-summary': { openInNewTab: boolean }
+  'clock-summary': NoContext
 }
 
 export interface HomeWidgetPropsById {
@@ -47,6 +48,7 @@ export interface HomeWidgetPropsById {
   'history-summary': { openInNewTab: boolean }
   'news-summary': NoProps
   'top-sites-summary': { openInNewTab: boolean }
+  'clock-summary': NoProps
 }
 
 export type HomeWidgetEventsById = {
@@ -157,6 +159,13 @@ export const homeWidgetPlugins = {
     description: '按需读取浏览器提供的常用网站；仅在本机显示',
     component: lazyWidget(() => import('../components/TopSitesSummaryWidget.vue')),
     props: (context) => ({ openInNewTab: context.openInNewTab }),
+  },
+  'clock-summary': {
+    context: () => ({}),
+    title: '时钟',
+    description: '数字时钟显示本地时间和日期，可与菜单栏时钟分开设置',
+    component: lazyWidget(() => import('../components/ClockWidget.vue')),
+    props: () => ({}),
   },
 } satisfies HomeWidgetPluginRegistry
 

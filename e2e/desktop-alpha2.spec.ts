@@ -406,9 +406,14 @@ test('Spotlight opens and highlights the exact todo instead of only its panel',a
  })
  await page.goto('/')
  await page.getByRole('button',{name:'打开 Spotlight'}).click()
- await page.getByRole('combobox',{name:'Spotlight 搜索'}).fill('Unique zephyr')
- await page.getByRole('combobox',{name:'Spotlight 搜索'}).press('Enter')
+ const search=page.getByRole('combobox',{name:'Spotlight 搜索'})
+ await search.fill('Unique zephyr')
+ await expect(page.getByRole('option',{name:'Unique zephyr task',exact:true,selected:true})).toBeVisible()
+ await search.press('Enter')
  const tool=page.getByRole('dialog',{name:'待办事项',exact:true})
+ // The window manager, tool frame and panel load separately on first open.
+ await tool.getByRole('list').waitFor()
+ await expect(tool.locator('.spotlight-target')).toHaveCount(1)
  await expect(tool.locator('[data-todo-id="task-two"]')).toHaveClass(/spotlight-target/)
  await expect(tool.locator('[data-todo-id="task-two"] .todo-check')).toBeFocused()
 })
@@ -949,6 +954,60 @@ test('desktop group moves do not displace unrelated icons and cancellation does 
  await expect(page.locator('.desktop-menu')).toHaveCount(0)
 })
 
+test.describe('Dock folders on touch screens', () => {
+  test.use({ hasTouch: true, reducedMotion: 'reduce' })
+  test('keeps the grid above the pin and the Finder action visible while scrolling', async ({ page }) => {
+    await page.addInitScript(() => {
+      const shared = { color: '#4176e8', mark: 'D' }
+      const sites = Array.from({ length: 60 }, (_, i) => ({
+        ...shared, id: 'site-' + i, title: '文档 ' + i, url: 'https://example.test/' + i,
+      }))
+      const shortcutIds = sites.map(s => s.id)
+      const dockItemIds = ['todos', 'weather', 'notes', 'habits', 'calendar', 'calculator', 'projects']
+      localStorage.setItem('inftab.preferences.v1', JSON.stringify({ dockItemIds }))
+      localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(sites))
+      localStorage.setItem('inftab.folders.v1', JSON.stringify([
+        { ...shared, id: 'projects', title: '项目', shortcutIds },
+        { ...shared, id: 'design', title: '设计', parentId: 'projects', shortcutIds: [] },
+      ]))
+      localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+        { id: 'default', name: '主页', itemIds: [...dockItemIds, 'design', ...shortcutIds] },
+      ]))
+    })
+    await page.goto('/')
+    const pin = page.locator('[data-dock-item-id=projects]')
+    const menu = page.getByRole('menu', { name: '项目', exact: true })
+    const first = menu.getByRole('menuitem', { name: '设计', exact: true })
+    const last = menu.getByRole('menuitem', { name: '文档 59', exact: true })
+    const finder = menu.getByRole('menuitem', { name: '在 Finder 中打开' })
+    for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1440, 900]]) {
+      await page.setViewportSize({ width, height })
+      await pin.scrollIntoViewIfNeeded()
+      await pin.tap()
+      await expect(first).toBeFocused()
+      const box = (await menu.boundingBox())!, button = (await pin.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(button.y)
+      await page.keyboard.press('End')
+      await expect(finder).toBeFocused()
+      await page.keyboard.press('ArrowLeft')
+      await expect(last).toBeFocused()
+      await expect(last).toBeInViewport()
+      await expect(finder).toBeInViewport()
+      await expect(first).not.toBeInViewport()
+      await page.keyboard.press('Home')
+      await first.tap()
+      await page.getByRole('menuitem', { name: '返回上一级' }).tap()
+      await expect(first).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(menu).toHaveCount(0)
+      await expect(pin).toBeFocused()
+    }
+  })
+})
+
 test('desktop modal and menu layers isolate focus and dismiss predictably',async({page})=>{
  await page.setViewportSize({width:1280,height:900})
  await page.addInitScript(()=>{
@@ -967,6 +1026,11 @@ test('desktop modal and menu layers isolate focus and dismiss predictably',async
  await expect(menus.getByRole('button',{name:'窗口',exact:true})).toBeFocused()
  await page.locator('[data-dock-item-id="audit-folder"]').click()
  const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
+ const folder=page.getByRole('menu',{name:'Audit folder',exact:true})
+ await expect(folder).toContainText('空文件夹')
+ await expect(finder).toHaveCount(0)
+ await folder.getByRole('menuitem',{name:'在 Finder 中打开'}).click()
+ await expect(folder).toHaveCount(0)
  await expect(finder).toBeVisible()
  const toggle=page.locator('.mission-control-trigger')
  await toggle.click()

@@ -5,20 +5,20 @@ import { compactShell } from './shellState'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { wallpaperChoices } from '../data/defaults'
 import MissionControl from './MissionControl.vue'
+import { emptyWindows, openWindow, windowView } from '../desktop/windowManager'
 
 const spaces = [
   { id: 'default', name: '主页', itemIds: ['notes'] },
   { id: 'work', name: '工作', itemIds: ['weather'] },
 ]
-const windows = [
-  { id: 1, workspaceId: 'default', spaceId: 'default', panelId: 'notes' as const, title: 'notes', minimized: false, maximized: false, cascade: 0 },
-]
+const state = openWindow(emptyWindows(), { workspaceId: 'default', panelId: 'notes' })
+const { windows } = windowView(state, 'default', spaces)
 const saveSpace = vi.fn(() => true)
 let wrapper: VueWrapper | undefined
 afterEach(() => { saveSpace.mockClear(); wrapper?.unmount(); wrapper = undefined; document.body.innerHTML = '' })
 
 function setup(compact = false) {
-  wrapper = mount(MissionControl, { attachTo: document.body, global: { provide: { [compactShell]: ref(compact) } }, props: { saveSpace, workspaces: spaces, activeId: 'default', windows, activeWindow: 1, items: [] } })
+  wrapper = mount(MissionControl, { attachTo: document.body, global: { provide: { [compactShell]: ref(compact) } }, props: { saveSpace, workspaces: spaces, activeId: 'default', windows, items: [] } })
   return wrapper
 }
 
@@ -60,11 +60,11 @@ describe('MissionControl', () => {
 
   it('uses the panel identity for decorative previews, including Finder windows', async () => {
     const w = setup()
-    await w.setProps({ windows: [
-      ...windows,
-      { ...windows[0]!, id: 2, panelId: 'settings', title: '系统设置' },
-      { ...windows[0]!, id: 3, panelId: undefined, title: '项目文件夹' },
-    ] })
+    const settings = openWindow(state, { workspaceId: 'work', panelId: 'settings' })
+    const finder = openWindow(settings, { workspaceId: 'default' })
+    await w.setProps({ windows: windowView(finder, 'default', spaces).windows })
+    expect(w.get('.mission-window-card.is-active').text()).toContain('Finder')
+    expect(w.get('[data-window-id="2"]').text()).toContain('工作')
     expect(w.findAll('.mission-window-preview[aria-hidden=true] [data-preview]').map(body => body.attributes('data-preview')))
       .toEqual(['finder', 'settings', 'notes'])
     await w.get('[data-preview=finder]').trigger('click')

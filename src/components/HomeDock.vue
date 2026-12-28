@@ -3,40 +3,58 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from '@lucide/vue'
 import { BuiltinIcon, launcherLabel } from './launcherIcons'
 import { closeMenuOnFocusout, navigateMenu } from './menuNavigation'
-import type { LauncherItem } from '../types'
-import { launcherPanelRoutes, shortcutPanelRoutes } from '../plugins/routes'
-import type { DesktopWindow } from '../desktop/windowManager'
+import { maxDockItems, type LauncherItem, type ShortcutFolder } from '../types'
+import { launcherPanel } from '../plugins/routes'
+import WindowMenu from '../shell/WindowMenu.vue'
+import type { DesktopWindow, WindowApp, WindowView } from '../desktop/windowManager'
 import { useDockPreview } from '../shell/shellState'
 import { applyDockDrop, describeDockDrop, dockPointerTarget, slotBounds, hasDockDragData, readDockDragId, setDockDragData, type DockDropHandler } from '../data/dockDrop'
 
-const props = withDefaults(defineProps<{ items: LauncherItem[]; launcherById?: ReadonlyMap<string, LauncherItem>; magnificationEnabled?: boolean; iconSize?: number; iconGap?: number; darkTheme?: boolean; autoHide?: boolean; windows?: DesktopWindow[]; launchpad?: boolean; blocked?:boolean; dockDrop?: DockDropHandler }>(), {
+const props = withDefaults(defineProps<{
+  items: LauncherItem[]
+  folderItems?: (folder: ShortcutFolder) => LauncherItem[]
+  launcherById?: ReadonlyMap<string, LauncherItem>
+  magnificationEnabled?: boolean
+  iconSize?: number
+  iconGap?: number
+  darkTheme?: boolean
+  autoHide?: boolean
+  view?: WindowView
+  launched?: DesktopWindow
+  pinned?: string[]
+  launchpad?: boolean
+  blocked?: boolean
+  dockDrop?: DockDropHandler
+}>(), {
   magnificationEnabled: false,
   iconSize: 44,
   iconGap: 2,
   darkTheme: false,
 })
-const emit = defineEmits<{ run: [id: string]; activate: [id: number]; open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
+const emit = defineEmits<{ run: [id: string]; activate: [id: number]; overview: [app: WindowApp]; quit: [app: WindowApp]; open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
 type DockItem = LauncherItem & { system?: 'desktop:finder' | 'launchpad'; windowId?: number }
 const systemItems: DockItem[] = [
   { id: 'finder', title: 'Finder', mark: '', color: '', system: 'desktop:finder' },
   { id: 'launchpad', title: 'Launchpad', mark: '', color: '', system: 'launchpad' },
 ]
-const panel = (item: LauncherItem) => item.action ? launcherPanelRoutes[item.action] : shortcutPanelRoutes[item.id]
+function appId(item: DockItem): WindowApp | undefined {
+  return item.system === 'desktop:finder' || (item.windowId && !item.action) ? 'finder' : launcherPanel(item)
+}
 const applications = computed<DockItem[]>(() => {
-  const pinned = new Set(props.items.map(panel))
+  const visible = new Set(props.items.map(launcherPanel))
   const running: DockItem[] = []
-  for (const w of props.windows ?? []) {
-    if (w.panelId ? pinned.has(w.panelId) : !w.minimized) continue
+  for (const w of props.view?.windows ?? []) {
+    if (w.panelId ? visible.has(w.panelId) : !w.minimized) continue
     running.push({ id: String(w.id), windowId: w.id, title: w.title, mark: '', color: '', action: w.panelId, badge: w.panelId && props.launcherById?.get(w.panelId)?.badge })
   }
   return [...systemItems, ...props.items, ...running]
 })
 function running(item: DockItem) {
   if (item.system === 'launchpad') return props.launchpad
-  return !!item.windowId || props.windows?.some(w => item.system ? !w.panelId : w.panelId && w.panelId === panel(item))
+  return !!props.view?.forApp(appId(item)).length
 }
 function openItem(item: DockItem, event?: MouseEvent) {
-  const finder = item.system === 'desktop:finder' && props.windows?.slice().reverse().find(w => !w.panelId)
+  const finder = item.system === 'desktop:finder' && props.view?.forApp('finder').at(-1)
   if (finder) emit('activate', finder.id)
   else if (item.system) emit('run', item.system)
   else if (item.windowId) emit('activate', item.windowId)
@@ -44,9 +62,22 @@ function openItem(item: DockItem, event?: MouseEvent) {
 }
 const pinnedItem = (item: DockItem) => !item.system && !item.windowId
 const dock = ref<HTMLElement>()
+const appButton = (app: WindowApp) => dock.value?.querySelector<HTMLElement>('[data-panel="' + app + '"]')
 const contextMenu = ref<HTMLElement>()
 const contextItem = ref<DockItem>()
-const contextPosition = ref({ left: 0, top: 0 })
+// Both menus share one anchor. The folder path starts at the pin, even for a nested pin.
+const grid = ref<HTMLElement>()
+const folderPath = ref<LauncherItem[]>([])
+const folder = computed(() => folderPath.value.at(-1))
+const children = computed(() => folder.value?.folder && props.folderItems?.(folder.value.folder))
+const contextPosition = ref<Record<string, string>>()
+const contextWindows = computed(() => contextItem.value && props.view?.forApp(appId(contextItem.value)))
+const pinId = computed(() => {
+  const item = contextItem.value
+  if (item && !item.system) return item.windowId ? item.action : item.id
+})
+const pinned = computed(() => !!pinId.value && (props.pinned?.includes(pinId.value) ?? props.items.some(i => i.id === pinId.value)))
+const full = computed(() => (props.pinned ?? props.items).length >= maxDockItems)
 let contextTrigger: HTMLElement | undefined
 
 interface DockTouchGesture {
@@ -82,6 +113,12 @@ function advanceSpring(s: Spring, dt: number, rate: number, epsilon: number) {
   return false
 }
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+// Only a successful allocation emits a launch. Wait for transient icons to render.
+watch(() => props.launched, opened => {
+  if (!opened || reducedMotion()) return
+  appButton(opened.panelId ?? 'finder')?.querySelector('.home-dock-icon')
+    ?.animate?.({ translate: ['0', '0 -16px', '0'] }, { duration: 420, easing: 'ease-in-out' })
+}, { flush: 'post' })
 const dragId = ref<string>()
 const dropTarget = useDockPreview()
 const moveAnnouncement = ref('')
@@ -112,7 +149,10 @@ function paintReorder(now: number) {
   })
   if (reorders.size) reorderFrame = requestAnimationFrame(paintReorder)
 }
-watch(() => [props.magnificationEnabled, props.iconSize, props.iconGap], clearDockMagnification)
+watch(() => [props.magnificationEnabled, props.iconSize, props.iconGap], onResize)
+watch([() => props.items, () => props.launchpad, dragId, dropTarget], () => {
+  if (folder.value) closeContextMenu()
+})
 watch(() => applications.value.map(item => item.system ?? item.windowId ?? item.id).join('|'), async (_, __, onCleanup) => {
   const active = document.activeElement
   const focused = active instanceof HTMLElement && dock.value?.contains(active) ? active : undefined
@@ -144,6 +184,7 @@ watch(() => applications.value.map(item => item.system ?? item.windowId ?? item.
 })
 function startDrag(event: DragEvent, id: string) {
   dragId.value = id
+  suppressClick = true
   clearDockMagnification()
   if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; setDockDragData(event.dataTransfer, id) }
 }
@@ -229,6 +270,7 @@ function finishDockGesture(event: PointerEvent) {
   gesture = undefined
   cleanGestureListeners()
   if (!moved) return
+  closeContextMenu()
   suppressClick = true
   suppressedClickPointerId = event.pointerId
   if (suppressClickTimer !== undefined) clearTimeout(suppressClickTimer)
@@ -248,7 +290,7 @@ function preventGestureClick(event: MouseEvent) {
   }
   if (!suppressClick) return
   const pointerId = 'pointerId' in event && typeof event.pointerId === 'number' ? event.pointerId : undefined
-  if (pointerId !== undefined && pointerId !== suppressedClickPointerId) {
+  if (suppressedClickPointerId !== undefined && pointerId !== undefined && pointerId !== suppressedClickPointerId) {
     clearSuppressedClick()
     return
   }
@@ -344,32 +386,76 @@ function clearDockMagnification() {
 }
 
 function closeContextMenu(restoreFocus = false) {
+  if (!contextItem.value) return
   const trigger = contextTrigger
   contextTrigger = undefined
   contextItem.value = undefined
-  if (restoreFocus && trigger?.isConnected) void nextTick(() => trigger.focus())
+  folderPath.value = []
+  if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true })
 }
 
-function closeOnOutsideClick() { closeContextMenu() }
+function closeOnOutsideClick(event: Event) {
+  if (event.type === 'pointerdown') clearSuppressedClick()
+  if (!contextItem.value) return
+  const target = event.target
+  if (target instanceof Node && (contextTrigger?.contains(target) || contextMenu.value?.contains(target))) return
+  closeContextMenu()
+}
+
+function onMenuFocusout(event: FocusEvent) {
+  if (folder.value) {
+    if (event.relatedTarget === contextTrigger) return
+    // Clicking a heading or scrollbar can blur the active button without leaving the popover.
+    if (!event.relatedTarget) {
+      const previous = event.target as HTMLElement
+      void nextTick(() => {
+        if (folder.value && document.activeElement === document.body) previous.focus({ preventScroll: true })
+      })
+      return
+    }
+  }
+  closeMenuOnFocusout(event, closeContextMenu)
+}
+function onResize() {
+  closeContextMenu()
+  clearDockMagnification()
+}
 watch(()=>props.blocked,value=>{if(value){closeContextMenu();clearDockMagnification();cleanGestureListeners();gesture=undefined;endDrag();clearSuppressedClick();clearReorders()}})
 
-function showContextMenu(event: Event, item: DockItem, x: number, y: number) {
+function focusMenu(index = 0) {
+  void nextTick(() => contextMenu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]')[Math.max(0, index)]?.focus())
+}
+
+function browse(item?: LauncherItem) {
+  if (item) {
+    folderPath.value.push(item)
+    focusMenu()
+  } else if (folderPath.value.length > 1) {
+    const previous = folderPath.value.pop()
+    focusMenu(children.value?.findIndex(child => child.id === previous?.id))
+  }
+}
+
+function showContextMenu(event: Event, item: DockItem, expand = false) {
   event.preventDefault()
-  if (props.blocked) return
+  if (props.blocked || dragId.value || dropTarget.value) return
+  if (expand && folder.value && contextTrigger === event.currentTarget) return closeContextMenu(true)
+  closeContextMenu()
   contextTrigger = event.currentTarget as HTMLElement
   clearDockMagnification()
-  const iconBounds = contextTrigger.querySelector('.home-dock-icon')?.getBoundingClientRect()
-  const width = 176
-  const height = pinnedItem(item) ? 90 : 52
+  // The button stays at its layout size even while the icon is magnified.
+  const button = contextTrigger.getBoundingClientRect()
   contextPosition.value = {
-    left: Math.max(8, Math.min(iconBounds ? iconBounds.left+iconBounds.width/2-width/2 : x, window.innerWidth - width - 8)),
-    top: Math.max(8, Math.min((iconBounds?.top??y)-height-12, window.innerHeight - height - 8)),
+    '--dock-x': button.left + button.width / 2 + 'px',
+    '--dock-y': button.top - 10 + 'px',
   }
   contextItem.value = item
-  void nextTick(() => contextMenu.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
+  if (expand) browse(item)
+  else focusMenu()
 }
 
 function handleItemKeydown(event: KeyboardEvent, item: DockItem) {
+  if (item.folder && event.key === 'ArrowDown') return showContextMenu(event, item, true)
   if (pinnedItem(item) && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault()
     event.stopPropagation()
@@ -379,33 +465,36 @@ function handleItemKeydown(event: KeyboardEvent, item: DockItem) {
     return
   }
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
-  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  showContextMenu(event, item, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+  showContextMenu(event, item)
 }
 
-function openContextItem(){
- const item=contextItem.value
- closeContextMenu()
- if(item)openItem(item)
+function openContextItem(item = contextItem.value, event?: MouseEvent) {
+  closeContextMenu(true)
+  if (item) openItem(item, event)
 }
 
-function removeContextItem() {
-  if (!contextItem.value) return
-  emit('remove', contextItem.value.id)
+function togglePin() {
+  const id = pinId.value
+  if (!id || !contextItem.value) return
+  const app = appId(contextItem.value)
+  if (pinned.value) emit('remove', id)
+  else completeDrop(id)
   closeContextMenu()
+  // Pinning replaces the transient button and unpinning can recreate it.
+  if (app) void nextTick(() => appButton(app)?.focus())
 }
 
 onMounted(() => {
-  window.addEventListener('pointerdown', clearSuppressedClick, true)
-  window.addEventListener('click', closeOnOutsideClick)
-  window.addEventListener('resize', clearDockMagnification)
+  window.addEventListener('pointerdown', closeOnOutsideClick, true)
+  window.addEventListener('click', closeOnOutsideClick, true)
+  window.addEventListener('resize', onResize)
   document.addEventListener('dragend', endDrag, true)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('pointerdown', clearSuppressedClick, true)
-  window.removeEventListener('click', closeOnOutsideClick)
-  window.removeEventListener('resize', clearDockMagnification)
+  window.removeEventListener('pointerdown', closeOnOutsideClick, true)
+  window.removeEventListener('click', closeOnOutsideClick, true)
+  window.removeEventListener('resize', onResize)
   document.removeEventListener('dragend', endDrag, true)
   endDrag()
   cleanGestureListeners()
@@ -418,7 +507,7 @@ onBeforeUnmount(() => {
 <template>
   <nav ref="dock" :inert="(props.blocked)||undefined" class="home-dock" :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide && !launchpad, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': dragId || dropTarget }" :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }" aria-label="常驻 Dock" @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick" @dragleave="!dock?.contains($event.relatedTarget as Node) && (dropTarget = undefined)" @dragover="previewDrop" @drop="dropItem">
     <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
-    <div class="home-dock-track" @scroll.passive="clearDockMagnification">
+    <div class="home-dock-track" @scroll.passive="onResize">
       <div v-for="(item,index) in applications" :key="item.system ? -index-1 : item.windowId ?? item.id" class="home-dock-entry" :data-title="item.title" :class="[insertion(item, index), { 'dock-divider': index === 2 || index === items.length + 2, 'dock-drag-source': dragId === item.id }]">
         <button
           type="button"
@@ -426,17 +515,19 @@ onBeforeUnmount(() => {
           :data-dock-item-id="pinnedItem(item) ? item.id : undefined"
           :data-system="item.system"
           :data-window="item.windowId"
-          :data-panel="panel(item)"
+          :data-panel="appId(item)"
           :aria-pressed="item.system === 'launchpad' ? launchpad : undefined"
+          :aria-haspopup="item.folder && 'menu'"
+          :aria-expanded="item.folder && folderPath[0]?.id === item.id"
           :aria-label="item.system ? item.title : (item.windowId ? '显示' : '打开') + launcherLabel(item)"
           :data-running="running(item) || undefined"
           :draggable="pinnedItem(item)"
           @dragstart="pinnedItem(item) && startDrag($event, item.id)"
           @dragend="endDrag"
           :aria-keyshortcuts="pinnedItem(item) ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined"
-          @click="openItem(item, $event)"
+          @click="item.folder ? showContextMenu($event, item, true) : openItem(item, $event)"
           @auxclick.middle.prevent="openItem(item, $event)"
-          @contextmenu="showContextMenu($event, item, $event.clientX, $event.clientY)"
+          @contextmenu="showContextMenu($event, item)"
           @keydown="handleItemKeydown($event, item)"
         >
           <span class="home-dock-icon" :class="{ builtin: item.action }" :data-action="item.action" :style="{ backgroundColor: item.action ? undefined : item.color }">
@@ -455,16 +546,46 @@ onBeforeUnmount(() => {
       <div
         ref="contextMenu"
         class="shortcut-context-menu dock-context-menu"
+        :class="{ 'dock-folder': folder }"
         role="menu"
-        :aria-label="`${contextItem.title} 的 Dock 操作`"
-        :style="{ left: `${contextPosition.left}px`, top: `${contextPosition.top}px` }"
+        :aria-label="folder?.title ?? `${contextItem.title} 的 Dock 操作`"
+        :style="contextPosition"
         @click.stop
-        @keydown="navigateMenu"
-        @focusout="closeMenuOnFocusout($event, closeContextMenu)"
+        @keydown="navigateMenu($event, grid)"
+        @keydown.tab="folder && closeContextMenu(true)"
+        @keydown.backspace.stop.prevent="browse()"
+        @focusout="onMenuFocusout"
         @keydown.esc.stop.prevent="closeContextMenu(true)"
       >
-        <button type="button" role="menuitem" @click="openContextItem">{{contextItem.system === 'launchpad' && launchpad ? '显示桌面' : running(contextItem) ? '显示窗口' : '打开'}}</button>
-        <button v-if="pinnedItem(contextItem)" type="button" role="menuitem" class="danger" :aria-label="`从 Dock 移除${contextItem.title}`" @click="removeContextItem"><X :size="14" /> 从 Dock 移除</button>
+        <template v-if="folder">
+          <strong :title="folder.title">{{ folder.title }}</strong>
+          <div :key="folder.id" ref="grid" class="dock-grid">
+            <p v-if="!children?.length">空文件夹</p>
+            <button v-for="child in children" :key="child.id" role="menuitem" tabindex="-1" :title="child.title" :aria-description="child.folder && '文件夹'"
+              @click="child.folder ? browse(child) : openContextItem(child, $event)"
+              @auxclick.middle.prevent="openContextItem(child, $event)">
+              <span v-if="child.folder" class="mac-folder-icon" />
+              <img v-else-if="child.icon && !/^(https?:)?\/\//i.test(child.icon) && failedIcons[child.id] !== child.icon" :src="child.icon"
+                alt="" draggable="false" loading="lazy" @error="failedIcons[child.id] = child.icon!" />
+              <span v-else aria-hidden="true" :style="{ backgroundColor: child.color }">{{ child.mark }}</span>
+              <span>{{ child.title }}</span>
+            </button>
+          </div>
+          <footer>
+            <button v-if="folderPath.length > 1" role="menuitem" @click="browse()">返回上一级</button>
+            <button role="menuitem" @click="openContextItem(folder)">在 Finder 中打开</button>
+          </footer>
+        </template>
+        <template v-else>
+          <button type="button" role="menuitem" @click="openContextItem()">{{contextItem.system === 'launchpad' && launchpad ? '显示桌面' : running(contextItem) ? '显示窗口' : '打开'}}</button>
+          <WindowMenu :windows="contextWindows" @activate="closeContextMenu(); emit('activate', $event)" />
+          <button v-if="pinned" type="button" role="menuitem" class="danger" :aria-label="`从 Dock 移除${contextItem.title}`" @click="togglePin"><X :size="14" /> 从 Dock 移除</button>
+          <button v-else-if="pinId" type="button" role="menuitem" :disabled="full" @click="togglePin">{{ full ? 'Dock 已满' : '固定到 Dock' }}</button>
+          <template v-if="contextWindows?.length">
+            <button type="button" role="menuitem" @click="emit('overview', contextWindows[0].app); closeContextMenu(true)">显示全部窗口</button>
+            <button type="button" role="menuitem" @click="emit('quit', contextWindows[0].app); closeContextMenu(true)">退出</button>
+          </template>
+        </template>
       </div>
     </div>
   </Teleport>

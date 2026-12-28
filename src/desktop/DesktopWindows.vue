@@ -10,14 +10,16 @@ import type { LauncherItem } from '../types'
 import type { HomeWorkspace } from '../data/homeWorkspaces'
 import { folderParents } from '../data/folderTree'
 import { readWindowSession, saveWindowSession } from './windowSession'
-import { activeWindow, activateWindow, closeWindow, matchesWindow, openWindow, updateWindow, maxWindows, reconcileWindowSpaces, type WindowRequest } from './windowManager'
+import { windowView, activateWindow, closeWindow, quitApplication, matchesWindow, openWindow, updateWindow, maxWindows, reconcileWindowSpaces, type WindowRequest, type WindowView, type WindowApp, type DesktopWindow } from './windowManager'
 
-const props = defineProps<{ request?: WindowRequest; context:PanelPluginContext; overviewRequest?:number; saveSpace:(id:string,name:string)=>boolean; history:{undo:boolean;redo:boolean}; mutate:(action:DesktopMutation)=>Promise<boolean>; items:LauncherItem[]; workspaces:HomeWorkspace[]; workspaceId:string; dark?:boolean; blocked?:boolean; wallpaper?:string }>()
-const emit = defineEmits<{ open:[item:LauncherItem,event?:MouseEvent]; edit:[item:LauncherItem]; remove:[item:LauncherItem]; create:[workspaceId:string,parentId?:string]; switchWorkspace:[id:string]; running:[windows:import('./windowManager').DesktopWindow[]]; overviewChange:[open:boolean]; editLayout:[]; moveSpace:[id:string,direction:-1|1]; removeSpace:[id:string] }>()
+const props = defineProps<{ request?: WindowRequest; context:PanelPluginContext; overviewRequest?:{app?:WindowApp}; saveSpace:(id:string,name:string)=>boolean; history:{undo:boolean;redo:boolean}; mutate:(action:DesktopMutation)=>Promise<boolean>; items:LauncherItem[]; workspaces:HomeWorkspace[]; workspaceId:string; dark?:boolean; blocked?:boolean; wallpaper?:string }>()
+const emit = defineEmits<{ open:[item:LauncherItem,event?:MouseEvent]; edit:[item:LauncherItem]; remove:[item:LauncherItem]; create:[workspaceId:string,parentId?:string]; switchWorkspace:[id:string]; running:[view:WindowView]; launch:[window:DesktopWindow]; overviewChange:[open:boolean]; editLayout:[]; moveSpace:[id:string,direction:-1|1]; removeSpace:[id:string] }>()
 const state=ref(readWindowSession(props.workspaces,props.items.filter(i=>i.folder).map(i=>i.id))), overview=ref(false), limit=ref(false)
 watch(state,value=>saveWindowSession(value))
 const clipboard=ref<FinderClipboard>(),pasting=ref(false)
-const active=computed(()=>activeWindow(state.value,props.workspaceId))
+const view = computed(() => windowView(state.value, props.workspaceId, props.workspaces))
+const overviewWindows = computed(() => props.overviewRequest?.app
+  ? view.value.forApp(props.overviewRequest.app) : view.value.windows)
 function previewItems(space:HomeWorkspace){
  const members=new Set(props.items.filter(i=>i.folder&&space.itemIds.includes(i.id)).flatMap(i=>i.folder!.shortcutIds))
  const parents=folderParents(props.items.flatMap(i=>i.folder?[i.folder]:[]),space)
@@ -32,7 +34,7 @@ function moveWindowToSpace(id:number, spaceId:string) {
   if (!props.workspaces.some(space => space.id === spaceId)) return
   state.value=updateWindow(state.value,id,{spaceId})
 }
-watch(() => state.value.windows, windows => emit('running',windows), {immediate:true})
+watch(view, value => emit('running', value), { immediate: true })
 let overviewTrigger:HTMLElement|undefined
 function openOverview(){
  if(props.blocked)return
@@ -62,8 +64,10 @@ onBeforeUnmount(()=>document.removeEventListener('pointerdown',overviewOutside,t
 watch(() => props.request, request => {
   if (!request) return
   closeOverview()
-  if (request.windowId) {
-    limit.value = false
+  limit.value = false
+  if (request.quit) {
+    state.value = quitApplication(state.value, request.quit)
+  } else if (request.windowId) {
     activate(request.windowId)
   } else {
     const next = openWindow(state.value, request)
@@ -71,6 +75,7 @@ watch(() => props.request, request => {
     // At capacity the manager keeps all eight windows, including minimized ones.
     limit.value = !opened || !matchesWindow(opened, request)
     if (limit.value || !opened) return
+    if (next.nextId !== state.value.nextId) emit('launch', opened)
     state.value = next
     if (opened.spaceId !== props.workspaceId) emit('switchWorkspace', opened.spaceId)
   }
@@ -115,11 +120,11 @@ async function paste(workspaceId:string,folderId:string|null){
  <div class="desktop-windows" :inert="blocked || undefined" :class="{dark}">
   <div :inert="overview || undefined">
   <template v-for="(window,index) in state.windows" :key="window.id">
-  <ToolWindow v-if="window.panelId" :panel-id="window.panelId" :target-id="window.targetId" :target-sequence="window.sequence" :context="context" :dark="dark" :active="window.id===active" :hidden="window.spaceId!==workspaceId" :minimized="window.minimized" :maximized="window.maximized" :cascade="window.cascade" :layer="index+1" @activate="activate(window.id)" @close="close(window.id)" @minimize="minimize(window.id)" @maximize="maximize(window.id)" @title="title(window.id,$event)" />
-  <FinderWindow v-else :history="history" @history-action="historyAction" :clipboard="clipboard" :pasting="pasting" @clipboard="clipboard=$event" @paste="paste" :items="items" :workspaces="workspaces" :workspace-id="window.workspaceId" :folder-id="window.folderId" :browse-workspace-id="window.browseWorkspaceId" :browse-folder-id="window.browseFolderId" @location="(workspaceId:string,folderId?:string)=>browse(window.id,workspaceId,folderId)" :dark="dark" :active="window.id===active" :hidden="window.spaceId!==workspaceId" :minimized="window.minimized" :maximized="window.maximized" :cascade="window.cascade" :layer="index+1" @activate="activate(window.id)" @close="close(window.id)" @minimize="minimize(window.id)" @maximize="maximize(window.id)" @title="title(window.id,$event)" @open="forwardOpen" @edit="emit('edit',$event)" @remove="emit('remove',$event)" @move="forwardMove" @membership="forwardMembership" @reparent="reparent" @create="createFolder" />
+  <ToolWindow v-if="window.panelId" :panel-id="window.panelId" :target-id="window.targetId" :target-sequence="window.sequence" :context="context" :dark="dark" :active="window.id===view.active" :hidden="window.spaceId!==workspaceId" :minimized="window.minimized" :maximized="window.maximized" :cascade="window.cascade" :layer="index+1" @activate="activate(window.id)" @close="close(window.id)" @minimize="minimize(window.id)" @maximize="maximize(window.id)" />
+  <FinderWindow v-else :history="history" @history-action="historyAction" :clipboard="clipboard" :pasting="pasting" @clipboard="clipboard=$event" @paste="paste" :items="items" :workspaces="workspaces" :workspace-id="window.workspaceId" :folder-id="window.folderId" :browse-workspace-id="window.browseWorkspaceId" :browse-folder-id="window.browseFolderId" @location="(workspaceId:string,folderId?:string)=>browse(window.id,workspaceId,folderId)" :dark="dark" :active="window.id===view.active" :hidden="window.spaceId!==workspaceId" :minimized="window.minimized" :maximized="window.maximized" :cascade="window.cascade" :layer="index+1" @activate="activate(window.id)" @close="close(window.id)" @minimize="minimize(window.id)" @maximize="maximize(window.id)" @title="title(window.id,$event)" @open="forwardOpen" @edit="emit('edit',$event)" @remove="emit('remove',$event)" @move="forwardMove" @membership="forwardMembership" @reparent="reparent" @create="createFolder" />
   </template>
   </div>
-  <MissionControl v-if="overview" :save-space="saveSpace" :workspaces="workspaces" :active-id="workspaceId" :windows="state.windows" :active-window="active" :items="items" :previews="previews" :wallpaper="wallpaper"
+  <MissionControl v-if="overview" :save-space="saveSpace" :workspaces="workspaces" :active-id="workspaceId" :windows="overviewWindows" :filtered-app="!!overviewRequest?.app" :items="items" :previews="previews" :wallpaper="wallpaper"
     @close="closeOverview(true)" @select="emit('switchWorkspace',$event);closeOverview(true)" @activate="activate" @move-window="moveWindowToSpace"
     @edit-layout="closeOverview(true);emit('editLayout')" @move-space="moveSpace" @remove-space="removeSpace" />
   <p v-if="limit" role="status" class="window-limit">最多打开 {{maxWindows}} 个窗口，请先关闭一个。</p>

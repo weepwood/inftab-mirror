@@ -8,6 +8,8 @@ import type {FinderClipboard} from './ownership'
 import { setDockDragData } from '../data/dockDrop'
 import { folderParents, folderDescendants } from '../data/folderTree'
 import type {HomeWorkspace} from '../data/homeWorkspaces'
+import { primaryModifier } from '../shell/shellState'
+const mod = primaryModifier()
 const props=defineProps<{items:LauncherItem[]; workspaces:HomeWorkspace[]; workspaceId:string; folderId?:string; dark?:boolean; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; hidden?:boolean; clipboard?:FinderClipboard; pasting?:boolean; browseWorkspaceId?:string; browseFolderId?:string; history:{undo:boolean;redo:boolean}}>()
 const emit=defineEmits<{close:[];open:[item:LauncherItem,event?:MouseEvent];edit:[item:LauncherItem];remove:[item:LauncherItem];move:[ids:string[],id:string];membership:[ids:string[],folderId:string|null];create:[workspaceId:string,parentId?:string];activate:[];minimize:[];maximize:[];title:[title:string]; clipboard:[value:FinderClipboard]; paste:[workspaceId:string,folderId:string|null]; location:[workspaceId:string,folderId:string|undefined];historyAction:[kind:'undo'|'redo'];reparent:[ids:string[],workspaceId:string,folderId:string|null]}>()
 const search=ref('')
@@ -186,8 +188,8 @@ function keys(e:KeyboardEvent){
    </main>
    <div v-if="contextMenu" ref="menuRoot" class="finder-context" role="menu" aria-label="Finder 操作菜单" :style="{left:contextMenu.x+'px',top:contextMenu.y+'px'}" @keydown="menuKeys">
     <template v-if="selectedItems.length===1"><button role="menuitem" @click="menuAction(()=>open(selectedItems[0]!))">打开</button><button role="menuitem" @click="menuAction(()=>emit('edit',selectedItems[0]!))">编辑</button><button role="menuitem" @click="menuAction(()=>inspector=true)">显示详情</button></template>
-    <template v-if="selectedItems.length&&selectedItems.every(i=>i.shortcut)"><button role="menuitem" @click="menuAction(()=>copySelection('cut'))">剪切 <small>⌘ X</small></button><button role="menuitem" @click="menuAction(()=>copySelection('copy'))">复制 <small>⌘ C</small></button></template>
-    <button role="menuitem" :disabled="!clipboard||pasting" @click="menuAction(pasteSelection)">粘贴 <small>⌘ V</small></button>
+    <template v-if="selectedItems.length&&selectedItems.every(i=>i.shortcut)"><button role="menuitem" @click="menuAction(()=>copySelection('cut'))">剪切 <small>{{ mod }}X</small></button><button role="menuitem" @click="menuAction(()=>copySelection('copy'))">复制 <small>{{ mod }}C</small></button></template>
+    <button role="menuitem" :disabled="!clipboard||pasting" @click="menuAction(pasteSelection)">粘贴 <small>{{ mod }}V</small></button>
     <button role="menuitem" :disabled="!history.undo" @click="menuAction(()=>emit('historyAction','undo'))">撤销</button><button role="menuitem" :disabled="!history.redo" @click="menuAction(()=>emit('historyAction','redo'))">重做</button>
     <button role="menuitem" @click="menuAction(createFolder)">新建文件夹</button>
     <button v-if="selectedItems.length===1" role="menuitem" class="danger" @click="menuAction(()=>emit('remove',selectedItems[0]!))">删除</button>

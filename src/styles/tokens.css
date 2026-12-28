@@ -1,5 +1,14 @@
 /* Semantic UI tokens. Forest keeps the existing visual identity. */
 :root {
+  /* Local SF on Apple platforms, with native CJK and Windows fallbacks. */
+  --mac-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --mac-size-caption: 11px;
+  --mac-size-label: 12px;
+  --mac-size-body: 13px;
+  --mac-size-panel: 14px;
+  --mac-size-section: 15px;
+  --mac-size-title: 17px;
+  --mac-size-display: 22px;
   --ui-accent: #467d68;
   --ui-accent-hover: #35634f;
   --ui-accent-text: #3e755e;
@@ -183,8 +192,7 @@
   }
 }
 
-/* Desktop chrome is deliberately separate from the launcher palette.
-   Native system fonts: no redistributed Apple font files, no network fonts. */
+/* The Dock menu is teleported outside the shell. Both inherit the same chrome. */
 .mac-shell, .mac-dock-context {
   --mac-radius-control: 6px;
   --mac-radius-menu: 10px;
@@ -196,8 +204,6 @@
   --mac-range-track: #c6c6cc;
   --mac-toggle-track: #b9b9bf;
   --mac-field-line: #85858d;
-  --mac-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --mac-bar: rgba(246,247,249,.84);
   --mac-window: #fdfdfd;
   --mac-toolbar: #f2f2f4;
   --mac-sidebar: #ececf0;
@@ -206,24 +212,39 @@
   --mac-line: rgba(0,0,0,.13);
   --mac-selection: #0063cc;
   --mac-selection-soft: #dceaff;
-  --mac-dock: rgba(244,245,248,.70);
-  --mac-dock-edge: rgba(255,255,255,.66);
   --mac-desktop-label-ink: #fff;
-  --mac-icon-radius: 14px;
+  --mac-icon-radius: min(26%, var(--shortcut-radius, 26%));
+  --mac-icon-glyph: 62%;
+  --mac-icon-light: radial-gradient(ellipse at 18% 0, #ffffff47, transparent 65%);
   --mac-icon-edge: rgba(255,255,255,.32);
-  --mac-icon-shadow: 0 3px 9px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.4);
-  --mac-menu: rgba(250,250,252,.96);
-  --mac-menu-shadow: 0 18px 44px rgba(0,0,0,.22), 0 4px 12px rgba(0,0,0,.12);
-  --mac-menu-edge: rgba(255,255,255,.64);
+  --mac-icon-shadow: 0 3px 8px #0003, 0 1px 2px #0002, inset 0 0 0 1px var(--mac-icon-edge), inset 0 1px 1px #fffa, inset 0 -1px 2px #0002;
+
+  /* Solid surfaces are the default. Keep the window's reading surface opaque. */
+  --mac-bar: var(--mac-toolbar);
+  --mac-dock: var(--mac-sidebar);
+  --mac-menu: var(--mac-window);
+  --mac-window-glass: var(--mac-sidebar);
+  --mac-widget: var(--ui-surface);
+  --mac-search: var(--ui-surface);
+  --mac-launchpad: #293449;
+  --mac-spotlight: var(--mac-window);
+  --mac-glint: #ffffffa3;
+  --mac-menu-edge: var(--mac-glint);
+  --mac-edge: inset 0 1px 0 var(--mac-glint);
+  --mac-bar-shadow: 0 1px 0 var(--mac-line), 0 2px 6px #0001, var(--mac-edge);
+  --mac-dock-edge: #ffffffa6;
+  --mac-dock-shadow: 0 10px 28px #0003, 0 2px 6px #0002, var(--mac-edge), inset 0 -1px 3px #0001;
+  --mac-menu-shadow: 0 16px 40px #0003, 0 3px 10px #0002, var(--mac-edge);
   --mac-shadow: 0 16px 44px rgba(0,0,0,.22), 0 3px 10px rgba(0,0,0,.11);
-  --mac-shadow-active: 0 26px 72px rgba(0,0,0,.32), 0 6px 18px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.24);
+  --mac-shadow-active: 0 26px 72px #0005, 0 6px 18px #0003, var(--mac-edge);
+  --mac-widget-shadow: 0 4px 14px #0002, 0 1px 3px #0001, var(--mac-edge);
+  --mac-spotlight-shadow: 0 32px 88px #0005, 0 6px 22px #0002, var(--mac-edge), inset 0 0 0 1px var(--mac-glint);
   font-family: var(--mac-font);
 }
 .mac-shell.theme-dark, .mac-dock-context.theme-dark {
   --mac-range-track: #57575f;
   --mac-toggle-track: #55555c;
   --mac-field-line: #777780;
-  --mac-bar: rgba(30,30,34,.86);
   --mac-window: #222225;
   --mac-toolbar: #303033;
   --mac-sidebar: #2a2a2e;
@@ -232,13 +253,42 @@
   --mac-line: rgba(255,255,255,.14);
   --mac-selection: #0065cc;
   --mac-selection-soft: #284467;
-  --mac-dock: rgba(32,33,38,.76);
-  --mac-dock-edge: rgba(255,255,255,.22);
-  --mac-menu: rgba(37,37,41,.97);
-  --mac-menu-shadow: 0 18px 44px rgba(0,0,0,.38), 0 4px 12px rgba(0,0,0,.24);
-  --mac-menu-edge: rgba(255,255,255,.16);
+  --mac-glint: #ffffff26;
+  --mac-dock-edge: #ffffff47;
+  --mac-menu-shadow: 0 16px 40px #0006, 0 3px 10px #0004, var(--mac-edge);
   --mac-shadow: 0 16px 44px rgba(0,0,0,.36), 0 3px 10px rgba(0,0,0,.22);
-  --mac-shadow-active: 0 26px 72px rgba(0,0,0,.46), 0 6px 18px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.12);
+  --mac-shadow-active: 0 26px 72px #0007, 0 6px 18px #0004, var(--mac-edge);
+  --mac-spotlight-shadow: 0 32px 88px #0009, 0 6px 22px #0005, var(--mac-edge);
+}
+/* Scale the configured radius with the glyph across different icon sizes. */
+@supports (width: calc(100% * (1px / 1px))) {
+  .mac-shell { --mac-icon-radius: calc(100% * (var(--shortcut-radius) / var(--shortcut-size))); }
+}
+
+/* Enable tint and blur as a pair. Unknown transparency preferences keep glass. */
+@supports (backdrop-filter: blur(1px)) and (color: color-mix(in srgb, black, white)) {
+  @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+    .mac-shell, .mac-dock-context {
+      --mac-bar: color-mix(in srgb, var(--mac-toolbar) 74%, transparent);
+      --mac-bar-filter: saturate(175%) blur(min(22px, var(--mac-blur-limit, 48px)));
+      --mac-dock: linear-gradient(color-mix(in srgb, var(--mac-toolbar) 70%, transparent), color-mix(in srgb, var(--mac-sidebar) 54%, transparent));
+      --mac-dock-filter: saturate(185%) blur(min(28px, var(--mac-blur-limit, 48px)));
+      --mac-menu: color-mix(in srgb, var(--mac-window) 92%, transparent);
+      --mac-menu-filter: saturate(165%) blur(min(26px, var(--mac-blur-limit, 48px)));
+      --mac-window-glass: color-mix(in srgb, var(--mac-sidebar) 82%, transparent);
+      --mac-window-filter: saturate(145%) blur(min(32px, var(--mac-blur-limit, 48px)));
+      --mac-search: var(--ui-glass-search);
+      --mac-launchpad: transparent;
+      --mac-launchpad-filter: saturate(150%) blur(min(36px, var(--mac-blur-limit, 48px)));
+      --mac-widget: var(--ui-glass-widget);
+      --mac-widget-filter: saturate(140%) blur(min(20px, var(--mac-blur-limit, 48px)));
+      --mac-spotlight: color-mix(in srgb, var(--mac-window) 88%, transparent);
+      --mac-spotlight-filter: saturate(175%) blur(var(--mac-blur-limit, 48px));
+    }
+  }
+}
+@media (min-resolution: 2dppx) {
+  .mac-shell, .mac-dock-context { --mac-blur-limit: 12px; }
 }
 /* Existing custom theme remains available for app content; window chrome stays neutral. */
 :root:not([data-custom-theme]) .mac-shell {

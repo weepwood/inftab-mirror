@@ -17,8 +17,9 @@ describe('desktop session restoration',()=>{
   }))
   const restored = sanitizeWindowSession({ windows }, spaces, []).windows
   expect(restored.map(w => w.panelId)).toEqual(panels)
+  expect(restored.map(w => w.title)).toEqual(['系统设置', '浏览器书签', '浏览历史'])
   for (const w of restored) {
-    expect(w).toMatchObject({ minimized: true, maximized: true, spaceId: 'work', title: w.panelId })
+    expect(w).toMatchObject({ minimized: true, maximized: true, spaceId: 'work' })
     expect(w).not.toHaveProperty('permissionGranted')
     expect(w.targetId).toBeUndefined()
   }

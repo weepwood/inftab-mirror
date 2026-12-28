@@ -4,19 +4,32 @@ import { Search } from '@lucide/vue'
 import ShortcutGrid from '../components/ShortcutGrid.vue'
 import { useHomeNavigation } from '../composables/useHomeNavigation'
 import { getPageNavigation } from '../data/pagination'
+import { createLauncherSearchIndex } from '../data/launcherSearch'
+import type { HomeWorkspace } from '../data/homeWorkspaces'
 import { isComposingKey } from '../composables/overlayFocus'
-import type { LauncherItem, Preferences } from '../types'
+import type { LauncherItem, Preferences, ShortcutFolder } from '../types'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ items: LauncherItem[]; columns: number; preferences: Preferences; blocked: boolean }>()
+const props = defineProps<{
+  items: LauncherItem[]
+  searchItems: LauncherItem[]
+  workspace: HomeWorkspace
+  folders: ShortcutFolder[]
+  columns: number
+  preferences: Preferences
+  blocked: boolean
+}>()
 const emit = defineEmits<{ close: [] }>()
 const root = ref<HTMLElement>()
 const filter = ref('')
 const input = ref<HTMLInputElement>()
-const matches = computed(() => {
-  const term = filter.value.trim().toLowerCase()
-  return term ? props.items.filter(item => (item.title + ' ' + (item.shortcut?.url ?? '')).toLowerCase().includes(term)) : props.items
-})
+// Only the active Space is searchable. The unfiltered grid keeps its original order and folder tiles.
+const index = computed(() => createLauncherSearchIndex({
+  items: props.searchItems, folders: props.folders, workspaces: [props.workspace], hiddenItemIds: props.preferences.hiddenLauncherIds,
+}))
+const matches = computed(() => filter.value.trim()
+  ? index.value.search(filter.value, props.workspace.id).map(match => match.item)
+  : props.items)
 const currentPage = ref(0)
 const pageDirection = ref(1)
 const pageCount = computed(() => Math.max(1, Math.ceil(matches.value.length / (props.columns * props.preferences.rows))))
@@ -60,11 +73,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
 <template>
   <section ref="root" class="launchpad" aria-label="Launchpad" tabindex="-1" :inert="blocked || undefined"
     @click="backgroundClick" @wheel="handleHomeWheel" @pointerdown="pointerDown" @pointerup="finishHomeSwipe" @pointercancel="cancelHomeSwipe">
-    <label class="launchpad-filter"><Search :size="14" /><input ref="input" v-model="filter" type="search" aria-label="搜索 Launchpad" placeholder="搜索" autocomplete="off"
-      @keydown.enter="!isComposingKey($event) && root?.querySelector<HTMLButtonElement>('.shortcut-page[aria-hidden=false] .shortcut-open')?.click()" /></label>
+    <label class="launchpad-filter"><Search :size="14" /><input ref="input" v-model="filter" type="search" aria-label="搜索 Launchpad" placeholder="搜索" autocomplete="off" spellcheck="false"
+      @keydown.enter="!blocked && !isComposingKey($event) && root?.querySelector<HTMLButtonElement>('.shortcut-page[aria-hidden=false] .shortcut-open')?.click()" /></label>
     <div class="launchpad-pages">
       <p v-if="filter && !matches.length" role="status">没有匹配的入口</p>
-      <ShortcutGrid v-else v-bind="$attrs" :items="matches" :columns="columns" :rows="preferences.rows" :icon-size="preferences.iconSize"
+      <ShortcutGrid v-else v-bind="$attrs" :items="matches" :searching="!!filter.trim()" :columns="columns" :rows="preferences.rows" :icon-size="preferences.iconSize"
         :icon-radius="preferences.iconRadius" :show-names="preferences.showNames" :dock-item-ids="preferences.dockItemIds"
         :current-page="currentPage" :transition-direction="pageDirection" :transition-effect="preferences.pageTransitionEffect"
         :transition-duration="preferences.pageTransitionMs" @swipe="movePage" @animation-state="launcherAnimating = $event" />

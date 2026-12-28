@@ -84,6 +84,22 @@ describe('useLauncherItems', () => {
     expect(ids(homeDockItems.value)).toEqual(['other', 'weather'])
   })
 
+  it('lists only direct, visible Dock folder members in the active Space, preserving shortcut order', () => {
+    const { source, dockFolderItems } = setup()
+    const root = source.folders.value[0]!
+    root.shortcutIds = ['member', 'other', 'missing', 'weather', 'site']
+    const child = { ...root, id: 'child', parentId: root.id, shortcutIds: [] }
+    source.folders.value.push(child, { ...child, id: 'grandchild', parentId: 'child' }, { ...child, id: 'elsewhere' })
+    source.homeWorkspaces.value[0]!.itemIds.push('child', 'grandchild')
+    source.homeWorkspaces.value[1]!.itemIds.push('elsewhere')
+    expect(ids(dockFolderItems(root))).toEqual(['child', 'member', 'site'])
+    expect(ids(dockFolderItems(child))).toEqual(['grandchild'])
+    source.preferences.value.hiddenLauncherIds = ['member', 'child']
+    expect(ids(dockFolderItems(root))).toEqual(['site'])
+    source.activeHomeWorkspaceId.value = 'work'
+    expect(dockFolderItems(root)).toEqual([])
+  })
+
   it('updates pending badges across the grid, lookup and Dock and clears zero counts', () => {
     const { source, allLauncherItems, launcherById, homeDockItems } = setup()
     source.preferences.value.dockItemIds = ['todos']

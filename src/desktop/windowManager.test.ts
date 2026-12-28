@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { availablePanelIds } from '../plugins/ids'
-import { activeWindow, activateWindow, closeWindow, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
+import { activeWindow, activateWindow, closeWindow, quitApplication, windowView, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
 describe('desktop window manager', () => {
   it('opens independent locations and reactivates without duplicating windows', () => {
     let s = openWindow(emptyWindows(), { workspaceId: 'default' })
@@ -55,4 +55,28 @@ it.each(availablePanelIds)('restores and closes the same %s instance across Spac
   expect(restored.windows).toHaveLength(1)
   expect(restored.windows[0]).toMatchObject({ id: 1, panelId, spaceId: 'home', minimized: false, maximized: true })
   expect(closeWindow(restored, 1).windows).toEqual([])
+})
+
+describe('shared application view', () => {
+  const spaces = [{ id: 'a', name: '主页', itemIds: [] }, { id: 'b', name: '工作', itemIds: [] }]
+
+  it('groups Finder by application, keeping its location, Space and activation order distinct', () => {
+    let state = openWindow(emptyWindows(), { workspaceId: 'a', folderId: 'inbox' })
+    state = updateWindow(state, 1, { title: '收件箱', spaceId: 'b', minimized: true })
+    state = openWindow(state, { workspaceId: 'a', panelId: 'notes' })
+    state = openWindow(state, { workspaceId: 'b' })
+    const home = windowView(state, 'a', spaces)
+    expect(home).toMatchObject({ active: 2, name: '笔记' })
+    expect(home.forApp('finder').map(w => w.id)).toEqual([1, 3])
+    expect(home.forApp('finder')[0]).toMatchObject({ title: '收件箱', space: '工作', minimized: true, current: false })
+    expect(home.forApp('notes')[0]?.current).toBe(true)
+    expect(windowView(state, 'b', spaces)).toMatchObject({ active: 3, name: 'Finder' })
+    expect(windowView(updateWindow(state, 3, { minimized: true }), 'b', spaces).name).toBeUndefined()
+
+    const after = quitApplication(state, 'finder')
+    expect(after.windows.map(w => w.id)).toEqual([2])
+    expect(after.nextId).toBe(state.nextId)
+    expect(quitApplication(state, 'notes').windows.map(w => w.id)).toEqual([1, 3])
+    expect(state.windows).toHaveLength(3)
+  })
 })

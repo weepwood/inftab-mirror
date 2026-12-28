@@ -137,6 +137,8 @@ export interface LauncherItem {
   id: string
   title: string
   action?: LauncherAction
+  /** Search aliases from the built-in app registry, never persisted with a shortcut. */
+  keywords?: string
   shortcut?: Shortcut
   folder?: ShortcutFolder
   color: string

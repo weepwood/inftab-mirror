@@ -74,6 +74,75 @@ it('groups matching applications, folders, workspaces, notes, tasks, commands an
   expect(sessionStorage.length).toBe(0)
 })
 
+it('filters by category, keeps the query and resets the combobox selection without submitting to the web', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
+  const input = start()
+  const categories = wrapper.get('[aria-label=搜索分类]').findAll('button')
+  const select = async (label: string) => {
+    const button = categories.find(item => item.text() === label)!
+    button.element.focus()
+    await button.trigger('click')
+    expect(button.attributes('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(input.element)
+    expect(input.element.value).toBe('搜索')
+    expect(input.attributes('aria-activedescendant')).toBe(wrapper.get('[aria-selected=true]').attributes('id'))
+  }
+  expect(categories.map(item => item.text())).toEqual(['全部', '应用', '文件夹', '工作区', '笔记', '待办', '命令'])
+  await input.setValue('搜索')
+  await input.trigger('keydown', { key: 'ArrowUp' })
+  for (const label of ['文件夹', '笔记', '待办', '应用', '工作区', '命令']) {
+    await select(label)
+    expect(wrapper.findAll('.spotlight-group').map(item => item.text())).toEqual([label])
+    expect(wrapper.find('[data-system=search]').exists()).toBe(false)
+    expect(wrapper.get('[aria-selected=true]').attributes('id')).toBe('result-0')
+    expect(wrapper.findAll('.spotlight-top')).toHaveLength(1)
+    expect(wrapper.get('.spotlight-top').attributes('aria-selected')).toBe('true')
+  }
+  await select('全部')
+  expect(wrapper.find('[data-system=search]').exists()).toBe(true)
+  await select('笔记')
+  await input.setValue('totally-unmatched-text')
+  expect(input.attributes('aria-activedescendant')).toBeUndefined()
+  expect(wrapper.find('.spotlight-preview').exists()).toBe(false)
+  expect(wrapper.get('[role=status]').text()).toContain('没有匹配')
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('search')).toBeUndefined()
+  expect(wrapper.emitted('run')).toBeUndefined()
+  expect(fetch).not.toHaveBeenCalled()
+  await input.setValue('private')
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('run')).toEqual([['record:note:n']])
+})
+
+it('applies categories before the record limit and keeps blank queries private', async () => {
+  const input = start()
+  const todos = wrapper.findAll('.spotlight-scopes button').find(item => item.text() === '待办')!
+  await wrapper.setProps({
+    notes: Array.from({ length: 45 }, (_, i) => ({ id: String(i), title: '搜索', body: '', updatedAt: 0 })),
+  })
+  await todos.trigger('click')
+  expect(wrapper.find('[role=option]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('搜索待办')
+  await input.setValue('搜索')
+  expect(wrapper.findAll('[role=option]')).toHaveLength(1)
+  expect(wrapper.get('[aria-selected=true]').text()).toContain('搜索待办')
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.emitted('run')).toEqual([['record:todo:t']])
+})
+
+it('keeps recent actions in their own category and starts local search in the current Space', async () => {
+  sessionStorage.setItem('inftab.spotlight-recent.v1', '["find"]')
+  const input = start()
+  await wrapper.findAll('.spotlight-scopes button').find(item => item.text() === '命令')!.trigger('click')
+  expect(wrapper.get('[aria-selected=true]').text()).toContain('查找快捷入口')
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(wrapper.find('[aria-label=搜索分类]').exists()).toBe(false)
+  expect(wrapper.get('[aria-label=查找范围] [aria-pressed=true]').text()).toBe('当前工作区')
+  await input.setValue('Docs')
+  expect(wrapper.findAll('[role=option]')).toHaveLength(1)
+  expect(wrapper.get('[role=option]').text()).toContain('Docs local')
+})
+
 it('keeps keyboard selection on the combobox, wraps and only stores action identifiers', async () => {
   const input = start()
   await input.setValue('ＴＨＥＭＥ')
@@ -95,6 +164,8 @@ it('keeps keyboard selection on the combobox, wraps and only stores action ident
 it('does not silently submit unmatched private text or run an action during IME composition', async () => {
   const input = start()
   await input.setValue('totally-unmatched-text')
+  await wrapper.get('[role=option]').trigger('pointermove', { pointerType: 'mouse' })
+  expect(wrapper.find('.spotlight-top').exists()).toBe(false)
   expect(input.attributes('aria-activedescendant')).toBeUndefined()
   expect(wrapper.find('.spotlight-preview').exists()).toBe(false)
   await input.trigger('keydown', { key: 'Enter' })

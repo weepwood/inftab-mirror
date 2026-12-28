@@ -1,3 +1,5 @@
+import { homeCommands } from '../data/commands'
+import { appName, launcherPanel } from './routes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultPreferences, launcherItems } from '../data/defaults'
 import { getPanelContextForPlugin, getPanelListeners, getPanelProps, launcherPanelRoutes, panelPlugins, shortcutPanelRoutes, type PanelContextById, type PanelPluginContext } from './registry'
@@ -117,6 +119,7 @@ const expectedWidgetProps = {
   'history-summary': ['openInNewTab'],
   'news-summary': [],
   'top-sites-summary': ['openInNewTab'],
+  'clock-summary': [],
 } satisfies Record<typeof availableHomeWidgetIds[number], string[]>
 
 const expectedWidgetContextKeys = {
@@ -131,6 +134,7 @@ const expectedWidgetContextKeys = {
   'history-summary': ['openInNewTab'],
   'news-summary': [],
   'top-sites-summary': ['openInNewTab'],
+  'clock-summary': [],
 } satisfies Record<typeof availableHomeWidgetIds[number], string[]>
 
 describe('built-in panel plugin registry', () => {
@@ -272,4 +276,20 @@ describe('built-in panel plugin registry', () => {
     const context = { ...getPanelContextForPlugin('bookmarks', createPanelContext()), availableShortcutSlots: 12, importBookmarks }
     expect(panelPlugins.bookmarks.props(context)).toEqual({ availableSlots: 12, importBookmarks, openInNewTab: true })
   })
+})
+
+it('keeps app names, launcher order, commands and trusted routes aligned', () => {
+  expect(launcherItems.map(item => item.id)).toEqual([
+    'weather', 'countdowns', 'habits', 'todos', 'focus-timer', 'notes', 'settings', 'bookmarks', 'history', 'calculator', 'calendar',
+  ])
+  for (const id of availablePanelIds) {
+    expect(launcherPanel(launcherItems.find(item => item.id === id)!)).toBe(id)
+    expect(appName(id)).toBe(panelPlugins[id].title)
+    expect(homeCommands.filter(command => command.id === 'panel:' + id)).toHaveLength(1)
+  }
+  expect(launcherPanelRoutes.wallpaper).toBe('settings')
+  for (const id of ['wallpapers', 'constructor', 'toString', 'notes']) {
+    const shortcut = { id, title: id, url: 'https://example.test/', color: '#fff', mark: 'T' }
+    expect(launcherPanel({ ...shortcut, shortcut })).toBe(id === 'wallpapers' ? 'settings' : undefined)
+  }
 })

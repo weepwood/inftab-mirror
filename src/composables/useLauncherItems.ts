@@ -1,7 +1,7 @@
 import { computed, type Ref } from 'vue'
 import { launcherItems } from '../data/defaults'
 import { resolveWorkspaceLayout } from '../data/workspaceLayout'
-import type { LauncherItem } from '../types'
+import type { LauncherItem, ShortcutFolder } from '../types'
 import type { useLocalWorkspace } from './useLocalWorkspace'
 
 type Workspace = ReturnType<typeof useLocalWorkspace>
@@ -70,6 +70,17 @@ export function useLauncherItems(
     activeHomeWorkspaceItemIds.value.has(id) ? launcherById.value.get(id) ?? [] : [],
   ))
 
+  function dockFolderItems(folder: ShortcutFolder) {
+    if (!activeHomeWorkspaceItemIds.value.has(folder.id)) return []
+    return [
+      ...allLauncherItems.value.filter(item => item.folder?.parentId === folder.id),
+      ...folder.shortcutIds.flatMap(id => {
+        const item = launcherById.value.get(id)
+        return item?.shortcut && activeHomeWorkspaceItemIds.value.has(id) && !hiddenLauncherIds.value.has(id) ? item : []
+      }),
+    ]
+  }
+
   return {
     compact,
     activeHomeWorkspace,
@@ -81,6 +92,7 @@ export function useLauncherItems(
     allLauncherItems,
     folderPreviewItems,
     homeDockItems,
+    dockFolderItems,
     pageCount,
   }
 }

@@ -3,9 +3,9 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
-const defaultsPath = resolve(projectRoot, 'src/data/defaults.ts')
 const iconDirectory = resolve(projectRoot, 'public/inftab-icons')
-const source = readFileSync(defaultsPath, 'utf8')
+const source = ['src/data/defaults.ts', 'src/plugins/routes.ts']
+  .map(path => readFileSync(resolve(projectRoot, path), 'utf8')).join('\n')
 const referencedIcons = [...source.matchAll(/icon: '([^']+)'/g)].map((match) => match[1])
 const missingIcons = referencedIcons.filter((icon) => !existsSync(resolve(iconDirectory, icon)))
 

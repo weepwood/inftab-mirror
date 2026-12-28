@@ -1244,8 +1244,7 @@ describe('new-tab keyboard search', () => {
     expect(wrapper.get('.todo-list').text()).toContain('Ship release')
 
     await wrapper.get('.todo-footer .text-button').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+    await vi.waitFor(() => expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true))
     await confirmPendingAction()
     expect(wrapper.find('.todo-list').exists()).toBe(false)
     expect(wrapper.find('.empty-state').exists()).toBe(true)

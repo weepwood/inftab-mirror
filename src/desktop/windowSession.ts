@@ -1,4 +1,4 @@
-import {availablePanelIds,type PanelId} from '../plugins/ids'
+import {appName, availablePanelIds} from '../plugins/routes'
 import type {HomeWorkspace} from '../data/homeWorkspaces'
 import {emptyWindows,maxWindows,type WindowState,type DesktopWindow} from './windowManager'
 const key='inftab.window-session.v1'
@@ -20,7 +20,7 @@ export function sanitizeWindowSession(raw:unknown,workspaces:HomeWorkspace[],fol
   const identity=panelId?'tool:'+panelId:JSON.stringify([workspaceId,folderId])
   if(seen.has(identity))continue
   seen.add(identity)
-  const w:DesktopWindow={id:result.nextId++,workspaceId,spaceId,folderId,panelId:panelId as PanelId|undefined,title:panelId??'Finder',minimized:value.minimized===true,maximized:value.maximized===true,cascade:result.nextId%5}
+  const w:DesktopWindow={id:result.nextId++,workspaceId,spaceId,folderId,panelId,title:appName(panelId),minimized:value.minimized===true,maximized:value.maximized===true,cascade:result.nextId%5}
   if(!panelId&&validId(value.browseWorkspaceId)&&spaces.has(value.browseWorkspaceId)){
    w.browseWorkspaceId=value.browseWorkspaceId
    w.browseFolderId=validId(value.browseFolderId)&&folders.has(value.browseFolderId)&&spaces.get(w.browseWorkspaceId)?.itemIds.includes(value.browseFolderId)?value.browseFolderId:undefined

@@ -395,9 +395,18 @@ test('records frame intervals and track coverage during uninterrupted and revers
     observer?.observe({ type: 'longtask' })
     let maxSlots = 0
     let previous = performance.now()
-    const started = previous
     let sent = 0
-    await new Promise<void>(resolve => {
+    let lastWheel = 0
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error(`Frame sampling timed out after ${sent}/8 wheel events`)), 10_000)
+      // Separate tasks keep the input cadence independent of frame rate and
+      // let Vue update the animation state between wheel events.
+      function sendWheel() {
+        grid.dispatchEvent(new WheelEvent('wheel', { deltaX: sent < 4 ? 55 : -55, bubbles: true, cancelable: true }))
+        sent++
+        lastWheel = performance.now()
+        if (sent < 8) window.setTimeout(sendWheel, 35)
+      }
       function frame(now: number) {
         intervals.push(now - previous)
         previous = now
@@ -408,12 +417,13 @@ test('records frame intervals and track coverage during uninterrupted and revers
           const r = slot.getBoundingClientRect()
           return r.left < viewport.right && r.right > viewport.left && slot.querySelector('.shortcut-cell')
         })) blank++
-        if (sent < 8 && now - started >= sent * 35) {
-          grid.dispatchEvent(new WheelEvent('wheel', { deltaX: sent < 4 ? 55 : -55, bubbles: true, cancelable: true }))
-          sent++
+        if (sent === 0) sendWheel()
+        if (sent === 8 && now - lastWheel >= 400) {
+          window.clearTimeout(timeout)
+          resolve()
+        } else {
+          requestAnimationFrame(frame)
         }
-        if (now - started < 650) requestAnimationFrame(frame)
-        else resolve()
       }
       requestAnimationFrame(frame)
     })
