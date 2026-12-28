@@ -1,3 +1,4 @@
+import { openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 
 test('opt-in precaches a complete built shell and works offline without caching external URLs', async ({page,context})=>{
@@ -21,19 +22,20 @@ test('opt-in precaches a complete built shell and works offline without caching 
   await page.reload()
   await expect(page.locator('main.home')).toBeVisible()
   await expect(page.locator('.pwa-status')).toContainText('离线模式')
-  await page.locator('.home-actions').getByRole('button',{name:'打开设置',exact:true}).click()
-  const settings=page.getByRole('dialog',{name:'设置'})
-  await expect(settings).toBeVisible()
+  const settings=await openSystemSettings(page)
+  await expect(page.locator('.inftab-pwa-control')).toBeHidden()
   await settings.getByRole('button',{name:'打开主题编辑器'}).click()
   await expect(settings.locator('.custom-theme-editor')).toBeVisible()
-  await settings.getByRole('button',{name:'关闭',exact:true}).click()
-  await page.getByRole('button',{name:'打开待办事项',exact:true}).click()
+  await settings.getByRole('button',{name:'关闭窗口',exact:true}).click()
+  await expect(page.locator('.inftab-pwa-control')).toBeVisible()
+  const desktop=page.locator('.desktop-surface')
+  await desktop.getByRole('button',{name:'待办事项',exact:true}).click()
   const todos=page.getByRole('dialog',{name:'待办事项'})
   await todos.getByLabel('添加一项待办').fill('Offline task')
   await todos.getByRole('button',{name:'添加',exact:true}).click()
   await expect(todos.getByText('Offline task')).toBeVisible()
-  await todos.getByRole('button',{name:'关闭',exact:true}).click()
-  await page.getByRole('button',{name:'打开笔记',exact:true}).click()
+  await todos.getByRole('button',{name:'关闭窗口',exact:true}).click()
+  await desktop.getByRole('button',{name:'笔记',exact:true}).click()
   const notes=page.getByRole('dialog',{name:'笔记'})
   await notes.getByRole('button',{name:'新建笔记'}).click()
   await notes.getByLabel('笔记标题').fill('Offline note')
@@ -41,8 +43,7 @@ test('opt-in precaches a complete built shell and works offline without caching 
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.notes.v1')??'[]').some(item=>item.title==='Offline note'&&item.body==='Saved without network'))).toBe(true)
   await page.reload()
   await expect(page.locator('main.home')).toBeVisible()
-  await page.getByRole('button',{name:'打开笔记',exact:true}).click()
-  await expect(page.getByRole('dialog',{name:'笔记'}).getByLabel('笔记内容')).toHaveValue('Saved without network')
+  await expect(notes.getByLabel('笔记内容')).toHaveValue('Saved without network')
   await context.setOffline(false)
 })
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import SelectField from './SelectField.vue'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { NotebookPen, Plus, Search, Trash2 } from '@lucide/vue'
 import { truncateCodePoints } from '../data/text'
 import type { Note } from '../types'
 
-const props = defineProps<{ notes: Note[]; activeId: string }>()
+const props = defineProps<{ notes: Note[]; activeId: string; targetId?: string; targetSequence?: number }>()
 const emit = defineEmits<{
   add: []
   select: [id: string]
@@ -23,6 +23,12 @@ const visibleNotes = computed(() => {
   if (sort.value === 'title') matches.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
   return matches
 })
+watch(() => props.targetSequence, async () => {
+  if (!props.targetId || props.targetId !== props.activeId) return
+  query.value = ''
+  await nextTick()
+  titleInput.value?.closest('.notes-layout')?.querySelector('[aria-current=true]')?.scrollIntoView?.({ block: 'nearest' })
+}, { immediate: true })
 const characterCount = computed(() => Array.from(activeNote.value?.body ?? '').length)
 
 async function createNote() {

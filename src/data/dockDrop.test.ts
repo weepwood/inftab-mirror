@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyDockDrop } from './dockDrop'
+import { applyDockDrop, dockDragMime, readDockDragId, setDockDragData } from './dockDrop'
 
 describe('applyDockDrop', () => {
   it.each([
@@ -16,4 +16,18 @@ describe('applyDockDrop', () => {
     expect(result.status).toBe(status)
   })
 
+})
+
+it('round-trips the shared native drag payload and accepts Finder multi-selection fallback', () => {
+  const values = new Map<string, string>()
+  const transfer = {
+    setData: (type: string, value: string) => values.set(type, value),
+    getData: (type: string) => values.get(type) ?? '',
+  } as unknown as DataTransfer
+  setDockDragData(transfer, 'weather')
+  expect(values.get(dockDragMime)).toBe('weather')
+  expect(readDockDragId(transfer)).toBe('weather')
+  values.delete(dockDragMime)
+  values.set('application/x-inftab-shortcuts', JSON.stringify(['countdowns', 'weather']))
+  expect(readDockDragId(transfer)).toBe('countdowns')
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, Check, ChevronDown, Languages, Search } from '@lucide/vue'
+import { Check, ChevronDown, Languages, Search } from '@lucide/vue'
 import { engines, searchModes } from '../data/defaults'
 import type { CustomSearchEngine, SearchEngineSelection, SearchMode } from '../types'
 
@@ -11,9 +11,9 @@ const props = withDefaults(defineProps<{
   visibleModes: SearchMode[]
   customEngines?: CustomSearchEngine[]
   darkTheme?: boolean
-  localSearch?: boolean
+  blocked?: boolean
   autofocus?: boolean
-}>(), { customEngines: () => [], darkTheme: false, localSearch: false })
+}>(), { customEngines: () => [], darkTheme: false })
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
@@ -21,7 +21,6 @@ const emit = defineEmits<{
   'update:mode': [value: SearchMode]
   search: []
   translate: []
-  exitLocalSearch: []
 }>()
 
 const showEngines = ref(false)
@@ -106,7 +105,7 @@ function closeEngineMenu(restoreFocus = false) {
   if (restoreFocus) void nextTick(() => enginePicker.value?.focus())
 }
 
-function handleLocalSearchKeydown(event: KeyboardEvent) {
+function handleSearchKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && (isComposingSearchQuery.value || event.isComposing || event.keyCode === 229)) {
     // Some browsers submit the surrounding form when Enter confirms an IME
     // candidate. Ignore only the default submit from this key event.
@@ -116,13 +115,6 @@ function handleLocalSearchKeydown(event: KeyboardEvent) {
       ignoreCompositionSubmit = false
       compositionSubmitGuardTimer = undefined
     }, 0)
-  }
-  if (props.localSearch && event.key === 'ArrowDown' && !isComposingSearchQuery.value && !event.isComposing && event.keyCode !== 229) {
-    const firstResult = document.querySelector<HTMLButtonElement>('.local-search-result')
-    if (firstResult) {
-      event.preventDefault()
-      firstResult.focus()
-    }
   }
 }
 
@@ -198,8 +190,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', updateEngineMenuPosition)
   window.removeEventListener('scroll', updateEngineMenuPosition, true)
 })
-watch(() => props.localSearch, (enabled) => {
-  if (enabled) closeEngineMenu()
+watch(() => props.blocked, blocked => {
+  if (blocked) closeEngineMenu()
 })
 watch(showEngines, (isOpen) => {
   if (isOpen) {
@@ -215,8 +207,8 @@ defineExpose({ focusSearch, showTranslationError })
 </script>
 
 <template>
-  <section class="search-area" :class="{ 'local-search-mode': localSearch }" aria-label="站内搜索">
-    <nav v-if="activeModes.length && !localSearch" class="search-tabs" role="group" aria-label="搜索类型">
+  <section class="search-area" aria-label="站内搜索">
+    <nav v-if="activeModes.length" class="search-tabs" role="group" aria-label="搜索类型">
       <button
         v-for="item in activeModes"
         :key="item.id"
@@ -232,12 +224,10 @@ defineExpose({ focusSearch, showTranslationError })
     </nav>
 
     <form ref="searchBox" class="search-box" @submit.prevent="handleSearchSubmit">
-      <button v-if="localSearch" class="local-search-back" type="button" aria-label="退出快捷入口搜索" title="返回网页搜索（Esc）" @click="emit('exitLocalSearch')"><ArrowLeft :size="18" /></button>
       <button
         ref="enginePicker"
         class="engine-picker"
         type="button"
-        v-if="!localSearch"
         :aria-label="`当前搜索引擎：${selectedEngine.label}`"
         aria-haspopup="listbox"
         :aria-expanded="showEngines"
@@ -252,22 +242,18 @@ defineExpose({ focusSearch, showTranslationError })
         :value="modelValue"
         type="search"
         autocomplete="off"
-        :maxlength="localSearch ? 200 : undefined"
-        :aria-controls="localSearch ? 'launcher-search-list' : undefined"
-        :aria-describedby="localSearch ? 'launcher-search-help' : undefined"
-        :placeholder="localSearch ? '搜索快捷入口名称或网址' : '输入并搜索'"
-        :aria-label="localSearch ? '搜索快捷入口名称或网址' : '输入并搜索'"
+        placeholder="输入并搜索"
+        aria-label="输入并搜索"
         @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
         @compositionstart="isComposingSearchQuery = true"
         @compositionend="isComposingSearchQuery = false"
-        @keydown="handleLocalSearchKeydown"
+        @keydown="handleSearchKeydown"
       />
-      <kbd v-if="!modelValue && !localSearch" class="search-key-hint" aria-hidden="true">/</kbd>
-      <button v-if="!localSearch" class="quick-translate" type="button" :disabled="!modelValue.trim()" aria-label="翻译成简体中文" title="翻译成简体中文" @click="requestTranslation"><Languages :size="17" aria-hidden="true" /></button>
-      <button class="submit-search" type="submit" :aria-label="localSearch ? '打开第一个匹配的快捷入口' : '搜索'"><Search :size="18" /></button>
+      <kbd v-if="!modelValue" class="search-key-hint" aria-hidden="true">/</kbd>
+      <button class="quick-translate" type="button" :disabled="!modelValue.trim()" aria-label="翻译成简体中文" title="翻译成简体中文" @click="requestTranslation"><Languages :size="17" aria-hidden="true" /></button>
+      <button class="submit-search" type="submit" aria-label="搜索"><Search :size="18" /></button>
     </form>
     <p v-if="translationError" class="search-action-error" role="status" aria-live="polite">翻译工具暂时无法加载，请重试。<button class="text-button" type="button" @click="reloadPage">重新加载页面</button></p>
-    <slot v-if="localSearch" name="local-results" />
     <Teleport to="body">
       <Transition name="engine-menu">
         <div v-if="showEngines" ref="engineMenu" class="engine-menu" :class="{ 'theme-dark': darkTheme }" role="listbox" aria-label="选择搜索引擎" :style="{ top: `${engineMenuPosition.top}px`, left: `${engineMenuPosition.left}px`, maxHeight: `${engineMenuPosition.maxHeight}px` }">

@@ -16,7 +16,6 @@ const dialog = ref<HTMLDialogElement>()
 const error = ref('')
 const saving = ref(false)
 const query = ref('')
-let previousFocus: HTMLElement | undefined
 const preview = computed(() => draft.value.inherit ? resolveWorkspaceLayout(props.preferences) : draft.value.layout)
 const catalog = computed(() => availableHomeWidgetIds.filter(id => !draft.value.widgetIds.includes(id) && (homeWidgetPlugins[id].title + homeWidgetPlugins[id].description).includes(query.value.trim())))
 function toggleWidget(id: HomeWidgetId) { draft.value.widgetIds = draft.value.widgetIds.includes(id) ? draft.value.widgetIds.filter(item => item !== id) : [...draft.value.widgetIds, id] }
@@ -34,12 +33,11 @@ function keydown(event: KeyboardEvent) {
   trapOverlayTab(event, dialog.value)
 }
 onMounted(() => {
-  previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
   if (typeof dialog.value?.showModal === 'function') dialog.value.showModal()
   else dialog.value?.setAttribute('open', '')
   void nextTick(() => dialog.value?.querySelector<HTMLButtonElement>('.editor-tab-active')?.focus())
 })
-onBeforeUnmount(() => { dialog.value?.close?.(); if (previousFocus?.isConnected) previousFocus.focus() })
+onBeforeUnmount(() => { dialog.value?.close?.() })
 </script>
 
 <template>
@@ -50,7 +48,7 @@ onBeforeUnmount(() => { dialog.value?.close?.(); if (previousFocus?.isConnected)
       <div class="layout-editor-body">
         <section v-if="tab === 'layout'" class="editor-grid">
           <div class="editor-preview" aria-label="网格布局预览">
-            <div class="editor-preview-clock">09:41</div><div class="editor-preview-search"></div>
+            <div class="editor-preview-title">Launchpad</div>
             <div class="editor-preview-grid" :style="{ gridTemplateColumns: 'repeat(' + preview.columns + ', minmax(0, 1fr))' }"><div v-for="i in Math.min(preview.columns * preview.rows, 96)" :key="i" class="editor-preview-item"><span :style="{ width: Math.min(100, preview.iconSize / 1.6) + '%', borderRadius: Math.min(50, preview.iconRadius / 2) + '%' }"></span><small v-if="preview.showNames"></small></div></div>
           </div>
           <div class="editor-controls"><label class="editor-check"><input v-model="draft.inherit" type="checkbox" /> 跟随全局布局</label><fieldset :disabled="draft.inherit"><label>每行图标 <output>{{ preview.columns }}</output><input v-model.number="draft.layout.columns" aria-label="每行图标" type="range" min="2" max="12" /></label><label>每页行数 <output>{{ preview.rows }}</output><input v-model.number="draft.layout.rows" aria-label="每页行数" type="range" min="1" max="8" /></label><label>图标大小 <output>{{ preview.iconSize }} px</output><input v-model.number="draft.layout.iconSize" aria-label="图标大小" type="range" min="32" max="160" /></label><label>图标圆角 <output>{{ preview.iconRadius }} px</output><input v-model.number="draft.layout.iconRadius" aria-label="图标圆角" type="range" min="0" max="100" /></label><label class="editor-check"><input v-model="draft.layout.showNames" type="checkbox" /> 显示网站名称</label></fieldset><p>网格仅影响当前工作区。实际首页会按屏幕尺寸适配。</p></div>
@@ -81,8 +79,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .layout-editor-body { padding: 16px; overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; }
 .editor-preview { border: 1px solid var(--ui-border); border-radius: var(--ui-radius-card); padding: 16px 12px; background: var(--ui-panel); min-height: 180px; }
-.editor-preview-clock { font-size: 24px; text-align: center; font-weight: 600; }
-.editor-preview-search { height: 12px; background: var(--ui-surface); border-radius: 9px; width: 80%; margin: 10px auto; }
+.editor-preview-title { font-weight: 600; text-align: center; margin-bottom: 16px; }
 .editor-preview-grid { display: grid; gap: 5px; }
 .editor-preview-item { display: grid; justify-items: center; align-content: start; gap: 3px; min-width: 0; }
 .editor-preview-item span { background: var(--ui-accent); opacity: .7; aspect-ratio: 1; }

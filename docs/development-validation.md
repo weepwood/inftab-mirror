@@ -20,10 +20,12 @@
 
 - `dist/` 是 `npm run build` 产生的核心应用和 Manifest V3 扩展目录。
 - `dist-web/` 是 `npm run build:web` 生成的 GitHub Pages 网站目录，额外包含受控 PWA 外壳。PWA 默认不启用，网站和扩展的存储及 Service Worker 边界相互独立。
-- 经典首页默认隐藏时钟和常驻搜索栏。已有用户偏好、主题、工作区和备份字段不能因默认值变化而被重置。
+- 统一外壳默认显示菜单栏时钟，默认隐藏常驻网页搜索。已有用户偏好、主题、工作区和备份字段不能因默认值变化而被重置。
 - PWA、主题编辑和配置迁移已经在 main 的生产代码中。不要把旧候选 PR 或旧版本待办写成当前阻塞。
 
 ## 验证命令
+
+统一外壳的分块、实测字节见[性能基线](performance-baseline.md)。触控、横屏和窗口恢复的待验收场景见[截图矩阵](macos-desktop-design.md)。生产懒加载测试使用构建后的分块名称，开发服务器上的模块名不能替代这些断言。
 
 文档批不要求运行生产验证。代码变更按风险选择以下入口，命令应在当前 HEAD 的工作树运行。
 
@@ -46,7 +48,7 @@ npm run test:e2e:extension
 npm run test:e2e:stable
 ```
 
-包体预算由构建门禁核验。当前口径是 initial JavaScript 60.5 KiB、non-Swiper JavaScript 200 KiB、独立 Swiper 30 KiB、CSS 64 KiB、总产物 4096 KiB。PWA 网站另有 bootstrap 512 B、网站新增 JavaScript 16 KiB 和完整网站 4 MiB 预算。报告应保留实际字节和余量，不用取整后的 KiB 替代门禁结果。
+包体预算由构建门禁核验。当前口径是 首屏 JavaScript 60.5 KiB（61,952 B）、含首屏的全部 JavaScript 200 KiB（204,800 B）、CSS 64 KiB、总产物 4096 KiB。PWA 网站另有 bootstrap 512 B、网站新增 JavaScript 16 KiB 和完整网站 4 MiB 预算。报告应保留实际字节和余量，不用取整后的 KiB 替代门禁结果。
 
 ## 七个 GitHub Actions 工作流
 

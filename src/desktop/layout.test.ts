@@ -1,6 +1,19 @@
 import { describe, it, expect } from 'vitest'
-import { fitPoint, defaultPoint, normalizeLayout, arrangeFromRight } from './layout'
+import { cell, fitPoint, normalizeLayout, arrangeFromRight, projectGrid } from './layout'
 describe('desktop layout', () => {
+  it.each([308, 378, 756, 832])('packs rows in reading order at %i px, including overflow', width => {
+    const ids = Array.from({ length: 500 }, (_, index) => 'item-' + index)
+    const points = projectGrid(ids, width)
+    const columns = Math.floor(width / cell)
+    expect(Object.keys(points)).toEqual(ids)
+    ids.forEach((id, index) => {
+      const { x, y } = points[id]!
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x + cell).toBeLessThanOrEqual(width)
+      expect(y).toBe(Math.floor(index / columns) * cell)
+      if (index % columns) expect(x - points[ids[index-1]!]!.x).toBeGreaterThanOrEqual(cell)
+    })
+  })
   it('clamps view without mutating saved coordinates', () => {
     const p={x:700,y:400}
     expect(fitPoint(p,300,300)).toEqual({x:204,y:204})
@@ -8,7 +21,7 @@ describe('desktop layout', () => {
   })
   it('snaps and bounds',()=>expect(fitPoint({x:110,y:-4},500,500,true)).toEqual({x:96,y:0}))
   it('rejects malformed records',()=>expect(Object.keys(normalizeLayout({version:1,positions:{bad:{x:NaN,y:2},good:{x:2,y:3}}}).positions)).toEqual(['good']))
-  it('handles narrow surfaces',()=>expect(defaultPoint(2,50)).toEqual({x:0,y:192}))
+  it('handles narrow surfaces',()=>expect(arrangeFromRight(["1","2","3"],50,120)["3"]).toEqual({x:0,y:192}))
 })
 
 import { resolvePoints } from './layout'
@@ -61,4 +74,27 @@ describe('explicit right-aligned arrangement',()=>{
   expect(Object.keys(positions)).toHaveLength(ids.length)
   expect(new Set(Object.values(positions).map(p=>p.x+':'+p.y)).size).toBe(ids.length)
  })
+})
+
+describe('default macOS desktop projection', () => {
+  it('fills down from the right edge, reserving later saved coordinates first', () => {
+    const ids = ['new', 'another', 'fixed', 'last', 'overflow']
+    const saved = { fixed: { x: 106, y: 0 } }
+    const points = resolvePoints(ids, saved, 202, 192)
+    expect(points).toEqual({
+      fixed: { x: 106, y: 0 }, new: { x: 106, y: 96 },
+      another: { x: 10, y: 0 }, last: { x: 10, y: 96 }, overflow: { x: 106, y: 192 },
+    })
+    expect(resolvePoints(ids, {}, 202, 192)).toEqual(arrangeFromRight(ids,202,192))
+  })
+
+  it('does not overwrite an off-screen position or steal an occupied cell after resizing', () => {
+    const saved = { outside: {x: 864, y: 0}, fixed: {x: 96, y: 0}, duplicate: {x: 96, y: 0}, free: {x: 0, y: 96} }
+    const ids = Object.keys(saved)
+    const narrow = resolvePoints(ids, saved, 192, 192)
+    expect(narrow.fixed).toEqual(saved.fixed)
+    expect(narrow.free).toEqual(saved.free)
+    expect(new Set(Object.values(narrow).map(point => JSON.stringify(point))).size).toBe(ids.length)
+    expect(resolvePoints(ids, saved, 960, 768).outside).toEqual({x:864,y:0})
+  })
 })

@@ -1,8 +1,37 @@
-# P1-1 包体与首页静态资源基线
+# 统一外壳包体与启动资源
+
+## 阶段 6 本地测量
+
+测量使用 `codex/macos-unified` 分支上基于 `47ba6f1` 的未提交工作树，Node.js `v24.22.1`、npm `10.9.4`。先运行 `npm run build`，再对同一份 `dist/` 运行 `npm run report:startup`。核心包体和 MV3 结构检查通过。
+
+| 核心产物 | 原始字节 | 计入预算的字节 | 上限（B） | 剩余（B） |
+| --- | ---: | ---: | ---: | ---: |
+| initial JS（gzip） | 162,004 | 58,791 | 61,952 | 3,161 |
+| 全部 JS（gzip，含 initial） | 564,379 | 203,016 | 204,800 | 1,784 |
+| 全部 CSS（gzip） | 194,386 | 39,834 | 65,536 | 25,702 |
+| `dist/` 总产物（原始大小） | 1,646,587 | 1,646,587 | 4,194,304 | 2,547,717 |
+
+复用该构建生成 `dist-web/`，网站静态产物检查通过。PWA 引导脚本 gzip 为 483 / 512 B，网站新增 JS gzip 为 10,225 / 16,384 B，网站总大小为 1,674,480 / 4,194,304 B。
+
+`npm run benchmark:launcher` 使用 500 个快捷入口、20 个工作区、20 个文件夹和 12 个查询，采样 40 轮。结果一致性检查通过。每批查询的 p50 / p95 分别为原实现 12.283 / 13.580 ms、索引查询 1.076 / 1.548 ms。单独构建索引为 0.716 / 1.053 ms。耗时只用于本地诊断。
+
+本轮未运行 Playwright。请求时序、浏览器离线更新、扩展交互和[多视口截图矩阵](macos-desktop-design.md)仍待验收。
+
+## 分块与测量范围
+
+`shared-icons` 包含启动器图标映射和本地渲染器。`browser-widgets` 包含浏览器概览、书签预览和可选资源监听逻辑，浏览器 API 适配器仍在 `browser-data`。`weather` 合并天气面板、概览和共用依赖。下载同组代码不会挂载其他视图或触发额外授权。
+
+[Vite 配置](../vite.config.ts)将菜单栏、桌面图标和 Dock 合并为 `mac-shell`。Launchpad 网格、Spotlight、窗口管理器和工具窗口分别使用 `launchpad`、`spotlight`、`window-manager` 和 `tool-window`。独立提取的样式使用相同的分块名前缀。桌面事务检查使用独立的 `desktop-transactions`。
+
+默认桌面、旧偏好直接展开 Launchpad、恢复已有窗口这三种启动路径会请求不同的模块。`initial JS` 只统计 HTML 中的模块入口和预加载脚本，已包含在全部 JS 中。实际请求时序由[生产分包用例](../e2e/production-chunks.spec.ts)单独验证。
+
+## 历史基线（P1-1）
 
 基线提交为 `6da0d51471fb1cc44d164af4c9336e55eaa04822`（`codex/optimization`）。在 Linux x64、Node.js `v24.22.1`、npm 10.9.4、Vite 8.3.4 下执行 `npm run build`，原包体和 MV3 门禁通过。对同一份 `dist/` 连续读取两次，JSON 逐字节相同，共 43 个 JS、7 个 CSS 文件。未测浏览器请求量或加载耗时。
 
-## 实测结果
+> 下表保留旧版分组。移除 Swiper 后，`npm run --silent report:startup -- --json` 的 `summary.javascript` 汇总全部 JS（含首屏），上限 204,800 B。跨版本比较全部 JS 时，应将旧报告的 `nonSwiper` 与 `swiper` 相加。
+
+### 旧版实测结果
 
 单位均为字节（B）。余量等于 gzip 预算减去实测 gzip，负数表示超出预算。
 
@@ -97,20 +126,18 @@ cmp /tmp/inftab-startup-a.json /tmp/inftab-startup-b.json
 
 - [现有门禁](../scripts/check-bundle-size.mjs) 无导出，导入即执行检查并打印结果。[报告](../scripts/report-startup-assets.mjs) 独立复现其匹配规则和预算，递归读取 `dist/`，逐文件对原始字节调用 Node.js 默认 `gzipSync` 后求和。门禁更新时需同步核对报告。报告不参与 `verify`，超额只显示负余量，正式判断仍由原门禁执行。
 - initial JS 取 HTML 中 `script[type="module"][src]` 和 `link[rel="modulepreload"][href]` 的双引号引用，解析为文件路径后去重。清单保留原引用。每个 chunk 的 `initial` 标记表示是否计入此组。未递归追踪依赖，也未把样式表计入 JS。
-- 仅文件名匹配 `^swiper-vendor-[\w-]+\.js$` 的唯一 JS 单列为 Swiper，其余 JS 计入 non-Swiper。此处未统计 `dist-web/` 额外的 PWA 脚本。
+- 旧版门禁将文件名匹配 `^swiper-vendor-[\w-]+\.js$` 的唯一 JS 单列为 Swiper，其余 JS 计入 non-Swiper。此处未统计 `dist-web/` 额外的 PWA 脚本。
 - 静态 gzip 不能直接换算为浏览器传输字节。实际响应压缩算法和级别、HTTP 头、缓存命中、Service Worker 及运行时导入都会影响结果。Vite 构建日志的取整值不用于计算余量。
 
-## 浏览器场景（本次均未测）
+## 统一外壳待测浏览器场景
 
 以下各场景的请求数、实际传输字节和耗时均待实测。复测时应分别记录冷缓存和热缓存，固定浏览器版本、偏好与数据，并注明 Service Worker 状态。
 
-- 默认经典首页首次打开、刷新，以及启用常驻搜索、时钟或小组件后的首页。
-- 首次唤起快捷入口搜索、打开设置或工具面板、切换桌面模式及再次进入。
+- 默认桌面首次打开与刷新，关闭时钟或启用常驻搜索和小组件后的启动。
+- 首次打开 Launchpad、Spotlight、Finder 和系统设置，再次打开以及刷新恢复窗口。检查紧凑布局切换后是否重复请求同一分块。
 - Pages 子路径下的网页、PWA 离线缓存命中、MV3 新标签页。
 
-[生产分包用例](../e2e/production-chunks.spec.ts) 已检查指定懒加载模块的请求时机，没有对 HTML 入口和预加载的去重集合做断言。动态请求与静态引用范围不同，本次保留原 E2E，未运行 Playwright。
-
-## 2026-12-27 首页请求实测与 P2 触发判定
+## 历史记录（2026-12-27 旧版首页请求实测与 P2 判定）
 
 方法：`vite preview` 提供 `dist/`，Chromium 打开默认经典首页，空闲 6 秒后统计 `/assets/` 请求，逐文件 gzip 求和。
 
@@ -121,7 +148,7 @@ cmp /tmp/inftab-startup-a.json /tmp/inftab-startup-b.json
 
 P2-1 前，自动备份检查动态导入的 `backupHistory` 被分入 `settings-tools` chunk，未打开设置即下载设置包 21,221 B 及其 CSS、恢复包。隔离 `backup-history`（1,476 B）并延迟加载解析器后，自动备份额外下载降至 1,476 B。
 
-同日其余 P2 判定（慢速共享 VM 上测量，真实设备只会更快）：
+同日其余 P2 判定仅适用于当时的共享虚拟机环境。
 
 - P2-2 不触发：`benchmark:launcher` 索引路径 p95 1.58 ms/批。
 - P2-3 不触发：合成 2000 入口、500 篇大笔记、1000 待办时 Spotlight 查询 p95 约 12~17 ms，未明确超过帧周期阈值。

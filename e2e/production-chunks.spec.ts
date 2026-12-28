@@ -2,6 +2,11 @@ import { expect, test, type Page } from '@playwright/test'
 
 const pageErrorsByPage = new WeakMap<Page, string[]>()
 
+async function menuAction(page: Page, name: string, action: string) {
+  await page.locator('.menu-bar').getByRole('button', { name, exact: true }).click()
+  await page.getByRole('menuitem', { name: action }).click()
+}
+
 test.beforeEach(async ({ page }) => {
   const pageErrors: string[] = []
   pageErrorsByPage.set(page, pageErrors)
@@ -81,16 +86,16 @@ test('quick translation reports an exhausted production chunk without an unhandl
   await expect(page.getByRole('status').filter({ hasText: '翻译工具暂时无法加载' })).toBeVisible()
 })
 
-test('loads the panel plugin registry only after a panel is opened', async ({ page }) => {
+test('loads the ToolWindow plugin registry only after a tool is opened', async ({ page }) => {
   const registryRequests: string[] = []
   page.on('request', (request) => {
-    if (/\/assets\/registry-[^/]+\.js(?:\?|$)/.test(request.url())) registryRequests.push(request.url())
+    if (/\/assets\/tool-window-[^/]+\.js(?:\?|$)/.test(request.url())) registryRequests.push(request.url())
   })
   await expect(page.locator('main.home')).toBeVisible()
   expect(registryRequests).toEqual([])
 
-  await page.locator('header').getByRole('button', { name: '打开设置' }).click()
-  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible()
+  await menuAction(page, 'Inftab', '系统设置')
+  await expect(page.getByRole('dialog', { name: '系统设置' })).toBeVisible()
   expect(registryRequests).toHaveLength(1)
 })
 
@@ -101,15 +106,15 @@ test('daily backups leave settings and recovery lazy until the user opens settin
     if (asset) requests.push(`${asset[1]}.${asset[2]}`)
   })
   await page.reload()
-  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   // Wait past the idle timer without creating an empty database ahead of the app.
   await expect.poll(() => requests).toContain('backup-history.js')
   await page.waitForFunction(async () => (await indexedDB.databases()).some(db => db.name === 'inftab-backup-history'))
   expect(requests).toEqual(['backup-history.js'])
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置', exact: true }).click()
-  const panel = page.getByRole('dialog', { name: '设置', exact: true })
-  await panel.getByRole('button', { name: '数据', exact: true }).click()
+  await menuAction(page, 'Inftab', '系统设置')
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await panel.getByRole('button', { name: '数据管理', exact: true }).click()
   await panel.getByRole('button', { name: '打开数据管理' }).click()
   const daily = panel.locator('.manager-history').filter({ hasText: '自动' })
   await expect(daily).toHaveCount(1)
@@ -124,7 +129,7 @@ test('offline tools share a lazy chunk without adding homepage requests', async 
     if (/\/assets\/local-tools-[^/]+\.js(?:\?|$)/.test(request.url())) toolRequests.push(request.url())
   })
   await page.reload()
-  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   expect(toolRequests).toEqual([])
 
   for (const [title, content] of [
@@ -132,14 +137,14 @@ test('offline tools share a lazy chunk without adding homepage requests', async 
     ['日历', '.calendar-content'], ['纪念日', '.countdown-content'],
     ['计算器', '.calculator-content'], ['专注计时', '.focus-timer-content'],
   ] as const) {
-    await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-    await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill(title)
+    await menuAction(page, '显示', '查找快捷入口')
+    await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill(title)
     await page.getByRole('option', { name: title, exact: true }).click()
     const panel = page.getByRole('dialog', { name: title === '纪念日' ? '纪念日与倒计时' : title, exact: true })
     // The header can render before the async component starts loading.
     await expect(panel.locator(content)).toBeVisible()
     await expect.poll(() => toolRequests.length).toBe(1)
-    await panel.getByRole('button', { name: '关闭', exact: true }).click()
+    await panel.getByRole('button', { name: '关闭窗口', exact: true }).click()
   }
 })
 
@@ -166,30 +171,31 @@ test('recovers a cached production homepage widget chunk failure after reloading
   expect(chunkRequests).toBeGreaterThan(failedWidgetRequests)
 })
 
-test('launcher search stays lazy and safely ignores Enter until visible results are ready', async ({ page }) => {
+test('Spotlight stays lazy and locks the desktop before the search input is ready', async ({ page }) => {
   const searchRequests: string[] = []
   page.on('request', (request) => {
-    if (/\/assets\/LauncherSearchResults-[^/]+\.js(?:\?|$)/.test(request.url())) searchRequests.push(request.url())
+    if (/\/assets\/spotlight-[^/]+\.js(?:\?|$)/.test(request.url())) searchRequests.push(request.url())
   })
   await page.reload()
-  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   expect(searchRequests).toEqual([])
 
   let release!: () => void
   const gate = new Promise<void>((resolve) => { release = resolve })
-  await page.route('**/assets/LauncherSearchResults-*.js', async (route) => {
+  await page.route('**/assets/spotlight-*.js', async (route) => {
     await gate
     await route.continue()
   })
   try {
-    await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-    const input = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
-    await input.fill('no-result-while-loading')
-    await expect(page.getByRole('status').filter({ hasText: '正在加载入口查找' })).toBeVisible()
-    await input.press('Enter')
-    await expect(page.getByRole('dialog')).toHaveCount(0)
-    await input.fill('计算器')
+    await menuAction(page, '显示', '查找快捷入口')
+    const dialog = page.getByRole('dialog', { name: 'Spotlight' })
+    await expect(dialog.getByRole('status')).toContainText('正在加载Spotlight')
+    await expect(dialog.getByRole('combobox')).toHaveCount(0)
+    await expect(page.locator('.desktop-layer')).toHaveAttribute('inert', '')
     release()
+    const input = dialog.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
+    await expect(input).toBeFocused()
+    await input.fill('计算器')
     await expect(page.getByRole('option', { name: '计算器', exact: true })).toBeVisible()
     await input.press('Enter')
     await expect(page.getByRole('dialog', { name: '计算器', exact: true }).locator('.calculator-content')).toBeVisible()
@@ -201,27 +207,23 @@ for (const showSearchBar of [false, true]) test(`launcher search can leave a fai
   await page.evaluate(showSearchBar => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showSearchBar })), showSearchBar)
   await page.reload()
   let fail = true
-  await page.route('**/assets/LauncherSearchResults-*.js', async (route) => {
+  await page.route('**/assets/spotlight-*.js', async (route) => {
     if (fail) await route.fulfill({ status: 503, body: 'offline' })
     else await route.continue()
   })
-  await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-  await expect(page.getByRole('alert').filter({ hasText: '入口查找暂时无法加载' })).toBeVisible()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('计算器')
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page.getByRole('button', { name: '退出快捷入口搜索', exact: true }).click()
-  if (showSearchBar) {
-    await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toBeFocused()
-  } else {
-    await expect(page.locator('.search-area')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '查找快捷入口', exact: true })).toBeFocused()
-  }
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await menuAction(page, '显示', '查找快捷入口')
+  const spotlight = page.getByRole('dialog', { name: 'Spotlight' })
+  await expect(spotlight.getByRole('alert')).toContainText('Spotlight暂时无法加载')
+  await expect(spotlight.getByRole('combobox')).toHaveCount(0)
+  await spotlight.getByRole('button', { name: '关闭 Spotlight' }).click()
+  await expect(spotlight).toHaveCount(0)
+  await expect(page.locator('.search-area')).toHaveCount(showSearchBar ? 1 : 0)
+  await expect(page.locator('[data-menu="显示"]')).toBeFocused()
+  await expect(page.locator('.desktop-layer')).not.toHaveAttribute('inert', '')
   fail = false
   await page.reload()
-  await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('计算器')
+  await menuAction(page, '显示', '查找快捷入口')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('计算器')
   await expect(page.getByRole('option', { name: '计算器', exact: true })).toBeVisible()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: '计算器', exact: true }).locator('.calculator-content')).toBeVisible()
@@ -234,7 +236,7 @@ test('widget and browser-tool groups download only on demand without mounting si
     if (group) groups.push(group)
   })
   await page.reload()
-  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   expect(groups).toEqual([])
   await page.evaluate(() => {
     window.dispatchEvent(new Event('pagehide'))
@@ -245,8 +247,8 @@ test('widget and browser-tool groups download only on demand without mounting si
   await expect(page.getByRole('textbox', { name: '快速添加待办', exact: true })).toBeVisible()
   expect(groups).toEqual(['local-widgets'])
   await expect(page.locator('.home-widget-card')).toHaveCount(1)
-  await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('书签')
+  await menuAction(page, '显示', '查找快捷入口')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('书签')
   await page.getByRole('option', { name: '书签', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '浏览器书签', exact: true }).getByText('此功能需要浏览器扩展', { exact: true })).toBeVisible()
   expect(groups).toEqual(['local-widgets', 'browser-tools'])
@@ -263,15 +265,15 @@ test('shortcut editor stays lazy while its native modal remains usable during lo
     await route.continue()
   })
   await page.reload()
-  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   expect(requests).toBe(0)
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置', exact: true }).click()
-  const panel = page.getByRole('dialog', { name: '设置', exact: true })
+  await menuAction(page, 'Inftab', '系统设置')
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
   await expect(panel.locator('.settings-content')).toBeVisible()
   expect(requests).toBe(0)
-  await panel.getByRole('button', { name: '关闭', exact: true }).click()
-  const trigger = page.getByRole('button', { name: '新建快捷入口', exact: true })
-  await trigger.click()
+  await panel.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  const trigger = page.locator('[data-menu="文件"]')
+  await menuAction(page, '文件', '新建快捷入口')
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await expect(dialog.getByRole('status')).toContainText('正在加载快捷入口表单')
   await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
@@ -282,7 +284,7 @@ test('shortcut editor stays lazy while its native modal remains usable during lo
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
   release()
-  await trigger.click()
+  await menuAction(page, '文件', '新建快捷入口')
   await expect(dialog.locator('#shortcut-name')).toBeFocused()
   expect(requests).toBe(1)
 })
@@ -292,80 +294,107 @@ test('a failed shortcut editor can be dismissed safely and recovers after an exp
   await page.route('**/assets/local-editors-*.js', (route) => failing
     ? route.fulfill({ status: 503, body: 'offline' })
     : route.continue())
-  const trigger = page.getByRole('button', { name: '新建快捷入口', exact: true })
-  await trigger.click()
+  const trigger = page.locator('[data-menu="文件"]')
+  await menuAction(page, '文件', '新建快捷入口')
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await expect(dialog.getByRole('alert')).toContainText('快捷入口表单暂时无法加载')
   await expect(dialog.getByRole('button', { name: '重试加载', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(trigger).toBeFocused()
-  await trigger.click()
+  await menuAction(page, '文件', '新建快捷入口')
   await expect(dialog.getByRole('button', { name: '重新加载页面', exact: true })).toBeVisible()
   failing = false
   await dialog.getByRole('button', { name: '重新加载页面', exact: true }).click()
-  await trigger.click()
+  await menuAction(page, '文件', '新建快捷入口')
   await expect(dialog.locator('#shortcut-name')).toBeFocused()
 })
 
-test('default homepage does not fetch the optional clock until enabled', async ({ page }) => {
+test('the menu bar loads the clock by default and respects an explicit opt-out', async ({ page }) => {
+  await expect(page.locator('.menu-bar .clock-time')).toBeVisible()
+  await page.evaluate(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showClock: false })))
   const clockRequests: string[] = []
   page.on('request', (request) => {
     if (/\/assets\/ClockWidget-[^/]+\.js(?:\?|$)/i.test(request.url())) clockRequests.push(request.url())
   })
   await page.reload()
-  await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   await expect(page.locator('.home-clock')).toHaveCount(0)
   expect(clockRequests).toEqual([])
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  await page.getByLabel('显示时间和日期').check()
-  await expect(page.locator('.home-clock')).toBeVisible()
+  await page.getByRole('button', { name: '控制中心' }).click()
+  await page.getByRole('menuitem', { name: '显示时间和日期' }).click()
+  await expect(page.locator('.menu-bar .home-clock')).toBeVisible()
   expect(clockRequests).toHaveLength(1)
+})
+
+test('desktop labels gain a background only while selected after the lazy stylesheet loads', async ({ page }) => {
+  const icon = page.locator('.desktop-icon').first()
+  const label = icon.locator('.desktop-label')
+  await expect(label).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(label).not.toHaveCSS('text-shadow', 'none')
+  await icon.press('Space')
+  await expect(label).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await icon.press('Space')
+  await expect(label).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
 })
 
 test('default launcher only fetches the search component when requested', async ({ page }) => {
   const requests: string[] = []
   page.on('request', request => { if (/\/assets\/SearchBar-[^/]+\.js(?:\?|$)/.test(request.url())) requests.push(request.url()) })
   await page.reload()
-  await expect(page.locator('.shortcut-grid-viewport')).toBeVisible()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
   expect(requests).toHaveLength(0)
   await page.keyboard.press('Control+f')
-  await expect(page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })).toBeFocused()
+  await expect(page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })).toBeFocused()
+  expect(requests).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  await menuAction(page, '显示', '网页搜索')
+  await expect(page.getByRole('searchbox', { name: '输入并搜索' })).toBeFocused()
   expect(requests).toHaveLength(1)
 })
 
-test('desktop shell shares one lazy chunk and remains absent in classic mode',async({page})=>{
- const requests:string[]=[]
- page.on('request',request=>{
-  if(/\/assets\/desktop-shell-[^/]+\.js(?:\?|$)/.test(request.url()))requests.push(request.url())
- })
- await page.reload()
- await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
- expect(requests).toEqual([])
- await page.locator('.home-actions').getByRole('button',{name:'打开设置',exact:true}).click()
- await expect(page.getByRole('dialog',{name:'设置'})).toBeVisible()
- expect(requests).toEqual([])
- await page.getByRole('dialog',{name:'设置'}).getByRole('button',{name:'关闭',exact:true}).click()
- await page.getByRole('button',{name:'桌面模式',exact:true}).click()
- await expect(page.locator('.desktop-surface')).toBeVisible()
- await expect(page.getByRole('navigation',{name:'桌面功能菜单'})).toBeVisible()
- expect(requests).toHaveLength(1)
- await page.getByRole('button',{name:'经典模式',exact:true}).click()
- await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
- await page.getByRole('button',{name:'桌面模式',exact:true}).click()
- await expect(page.locator('.desktop-surface')).toBeVisible()
- expect(requests).toHaveLength(1)
+
+test('a desktop with no session checks transactions without loading windows or the Launchpad grid', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', request => {
+    const group = /\/assets\/(mac-shell|desktop-transactions|desktopOperations|window-manager|tool-window|launchpad|spotlight)-[^/]+\.js$/.exec(new URL(request.url()).pathname)?.[1]
+    if (group) requests.push(group)
+  })
+  await expect(page.locator('.desktop-icon').first()).toBeVisible()
+  await page.evaluate(() => {
+    localStorage.setItem('inftab.shortcuts.v1', '[]')
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({hiddenLauncherIds: [...document.querySelectorAll<HTMLElement>('.desktop-icon')].map(icon => icon.dataset.itemId)}))
+    sessionStorage.clear()
+  })
+  await page.reload()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
+  // Settings is deliberately excluded from the hideable built-in IDs.
+  await expect(page.locator('.desktop-icon')).toHaveCount(1)
+  await expect(page.locator('.desktop-icon')).toHaveAttribute('data-item-id','settings')
+  await expect(page.locator('[data-dock-item-id]')).toHaveCount(0)
+  await expect(page.locator('[data-system]')).toHaveCount(2)
+  await page.waitForFunction(async () => (await indexedDB.databases()).some(db => db.name === 'inftab-desktop-transactions'))
+  await expect.poll(() => [...requests].sort()).toEqual(['desktop-transactions', 'mac-shell'])
+  await page.getByRole('button', {name: 'Launchpad', exact: true}).click()
+  await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
+  await page.keyboard.press('Escape')
+  expect(requests).toContain('launchpad')
+  expect(requests).not.toContain('window-manager')
+  await page.getByRole('button', {name: 'Finder', exact: true}).click()
+  await expect(page.getByRole('dialog', {name: 'Finder 入口管理'})).toBeVisible()
+  expect(requests.sort()).toEqual(['desktop-transactions', 'launchpad', 'mac-shell', 'window-manager'])
 })
 
-test('desktop transactions stay out of classic startup and load with desktop mode',async({page})=>{
- const requests:string[]=[]
- page.on('request',request=>{if(/\/assets\/desktop-transactions-[^/]+\.js(?:\?|$)/.test(request.url()))requests.push(request.url())})
- await page.reload()
- await expect(page.locator('.shortcut-grid-wrap')).toBeVisible()
- expect(requests).toEqual([])
- await page.getByRole('button',{name:'桌面模式',exact:true}).click()
- await expect(page.locator('.desktop-surface')).toBeVisible()
- await expect.poll(()=>requests.length).toBe(1)
- await page.getByRole('button',{name:'Finder',exact:true}).click()
- await expect(page.getByRole('dialog',{name:'Finder 入口管理'})).toBeVisible()
- expect(requests).toHaveLength(1)
+test('Launchpad and the minimal view keep the same Finder instance and query', async ({page}) => {
+  await page.getByRole('button', {name: 'Finder', exact: true}).click()
+  const search = page.getByRole('dialog', {name: 'Finder 入口管理'}).getByLabel('搜索 Finder')
+  await search.fill('inftab')
+  await page.getByRole('button', {name: 'Launchpad', exact: true}).click()
+  await expect(page.locator('.launchpad')).toBeVisible()
+  await expect(page.locator('.desktop-layer')).toHaveAttribute('inert', '')
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveValue('inftab')
+  await menuAction(page, 'Inftab', '进入极简模式')
+  await expect(page.locator('.home-dock')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveValue('inftab')
 })

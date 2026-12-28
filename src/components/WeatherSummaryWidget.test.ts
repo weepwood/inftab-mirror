@@ -141,6 +141,7 @@ describe('WeatherSummaryWidget', () => {
     wrapper = mount(WeatherSummaryWidget, { attachTo: document.body, props: { city: '上海' } })
     await flushPromises()
     expect(wrapper.text()).toContain('上海 22°')
+    expect(wrapper.get('.weather-summary-current strong b').text()).toBe('22°')
     expect(wrapper.text()).toContain('局部多云')
     expect(fetchMock).toHaveBeenCalledTimes(2)
 

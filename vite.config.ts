@@ -2,24 +2,29 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 
-export default defineConfig({
+// Keep lazy scripts and their extracted styles under the same surface name.
+const surfaceChunks = new Map([
+  ['Launchpad', 'launchpad'],
+  ['DesktopWindows', 'window-manager'],
+  ['ToolWindow', 'tool-window'],
+  ['Spotlight', 'spotlight'],
+  // These helper paths recur in imports and preload lists.
+  ['_plugin-vue_export-helper', 'vue-helper'],
+  ['rolldown-runtime', 'runtime'],
+])
+
+// The app and its async wrappers use setup exclusively.
+const features = { optionsAPI: false }
+const lazyForms = /\/src\/components\/\w+(?:Panel|Editor|Dialog)\.vue$/
+
+export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [vue(), {
-    name: 'swiper-budget-isolation',
-    apply: 'build',
-    generateBundle(_, bundle) {
-      const vendor = Object.values(bundle).filter(chunk => chunk.type === 'chunk' && chunk.name === 'swiper-vendor')
-      if (vendor.length !== 1 || vendor[0]?.type !== 'chunk') throw new Error('Expected one isolated Swiper vendor chunk')
-      const isSwiper = (id: string) => id.replaceAll('\\', '/').includes('/node_modules/swiper/')
-      for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk') continue
-        for (const [id, module] of Object.entries(chunk.modules)) {
-          if (!module.renderedLength) continue
-          if (isSwiper(id) !== (chunk.name === 'swiper-vendor')) throw new Error('Swiper budget isolation violated: ' + id + ' in ' + chunk.name)
-        }
-      }
-    },
-  }],
+  // Inline static template data only in lazy forms. Keep hoisting on desktop,
+  // in windows and widgets. The default plugin handles all SFC subrequests.
+  plugins: command === 'build' ? [
+    vue({ features, exclude: lazyForms }),
+    vue({ features, include: lazyForms, exclude: /\?vue\b/, template: { compilerOptions: { hoistStatic: false } } }),
+  ] : [vue({ features })],
   server: { allowedHosts: ['.e2b.app'] },
   preview: { allowedHosts: ['.e2b.app'] },
   resolve: {
@@ -32,26 +37,29 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
+        chunkFileNames: chunk => 'assets/' + (surfaceChunks.get(chunk.name) ?? '[name]') + '-[hash].js',
+        assetFileNames: ({ names: [name] }) => {
+          const surface = name?.endsWith('.css') && surfaceChunks.get(name.slice(0, -4))
+          return surface ? `assets/${surface}-[hash].css` : 'assets/[name]-[hash].[ext]'
+        },
         codeSplitting: {
           // Keep the static startup graph together: tiny shared chunks otherwise
           // add request and gzip overhead. Dynamic panels/widgets stay lazy.
           groups: [
             { name: 'startup', tags: ['$initial'], priority: 20 },
-            // Only Swiper-owned modules qualify for the separate gzip allowance.
-            { name: 'swiper-vendor', test: /\/node_modules\/swiper\//, priority: 30, includeDependenciesRecursively: false },
             // Coalesce only non-startup Lucide modules and their small renderer
             // runtime: a dozen tiny icon files otherwise repeat request/gzip
             // overhead. Never pull tools into home.
             {
               name: 'shared-icons',
-              test: /(?:\/node_modules\/@lucide\/vue\/dist\/esm\/(?:icons\/|createLucideIcon\.mjs$|Icon\.mjs$|context\.mjs$|shared\/)|\/src\/components\/lucideIcons\.ts$)/,
+              test: /(?:\/node_modules\/@lucide\/vue\/dist\/esm\/(?:icons\/|createLucideIcon\.mjs$|Icon\.mjs$|context\.mjs$|shared\/)|\/src\/components\/(?:lucideIcons|launcherIcons)\.ts$)/,
               priority: 10,
               includeDependenciesRecursively: false,
             },
-            // Both desktop shell views mount together, but never on classic home.
-            { name: 'desktop-shell', test: /\/src\/desktop\/(?:DesktopShell|DesktopMenus)\.vue/, includeDependenciesRecursively: false },
-            { name: 'desktop-transactions', test: /\/src\/desktop\/(?:desktopOperations|transactionIntent)\.ts/, includeDependenciesRecursively: false },
-            // The daily IndexedDB check runs on classic home without opening settings.
+            // These three surfaces mount together, independently of the grid and windows.
+            { name: 'mac-shell', test: /\/src\/(?:desktop\/DesktopShell|shell\/MenuBar|components\/HomeDock)\.vue|\/src\/components\/menuNavigation\.ts/, includeDependenciesRecursively: false },
+            { name: 'desktop-transactions', test: /\/src\/(?:shell\/DesktopRecovery\.vue|desktop\/transactionIntent\.ts)/, includeDependenciesRecursively: false },
+            // The daily IndexedDB check runs on the desktop without opening settings.
             { name: 'backup-history', test: /\/src\/data\/backupHistory\.ts$/, includeDependenciesRecursively: false },
             // Keep the parser and its small validation/merge helpers in one lazy request.
             { name: 'workspace-recovery', test: /\/src\/(?:data\/(?:backup|mergeById|themeEditorData)|composables\/workspaceBackup)\.ts$/, includeDependenciesRecursively: false },
@@ -64,7 +72,13 @@ export default defineConfig({
             },
             {
               name: 'browser-widgets',
-              test: /\/src\/components\/(?:Bookmarks|History|TopSites)SummaryWidget\.vue/,
+              test: /\/src\/(?:components\/(?:Bookmarks|History|TopSites)SummaryWidget\.vue|data\/bookmarkPreview\.ts|composables\/useOptionalBrowserResource\.ts)/,
+              includeDependenciesRecursively: false,
+            },
+            // Weather stays opt-in. Only the mounted view runs requests or permission checks.
+            {
+              name: 'weather',
+              test: /\/src\/(?:components\/Weather(?:SummaryWidget|Panel)\.vue|data\/weather(?:Permissions|Summary)\.ts)/,
               includeDependenciesRecursively: false,
             },
             {
@@ -72,8 +86,6 @@ export default defineConfig({
               test: /\/src\/components\/(?:BookmarksPanel|HistoryPanel|BrowserTabImport)\.vue/,
               includeDependenciesRecursively: false,
             },
-            // Coalesce the optional launcher menu and Dock; neither is a startup dependency.
-            { name: 'home-menus', test: /\/src\/components\/(?:HomeDock|ShortcutContextMenu)\.vue|\/src\/components\/menuNavigation\.ts/, includeDependenciesRecursively: false },
             // Optional extension adapters share runtime/permission guards without loading panels.
             { name: 'browser-data', test: /\/src\/data\/(?:browserApiShared|browserBookmarks|browserHistory|browserTabs|browserTabPermissions)\.ts/, includeDependenciesRecursively: false },
             // Related modal editors share validation/focus/form markup. Their
@@ -87,7 +99,7 @@ export default defineConfig({
             // overhead without pulling them into the homepage startup graph.
             {
               name: 'settings-tools',
-              test: /\/src\/components\/(?:RangeField|SettingsPanel|CustomThemeEditor|ConfigMigration|ShortcutManager|HomeLayoutEditor)\.vue|\/src\/data\/(?:shortcutBatch|downloadBackup|bookmarkHtml|configMigration|themeExchange|homeWidgetPresets|layoutEditor)\.ts/,
+              test: /\/src\/components\/(?:RangeField|SettingsPanel|BackupDialog|CustomThemeEditor|ConfigMigration|ShortcutManager|HomeLayoutEditor)\.vue|\/src\/data\/(?:shortcutBatch|downloadBackup|bookmarkHtml|configMigration|themeExchange|homeWidgetPresets|layoutEditor)\.ts/,
               includeDependenciesRecursively: false,
             },
             // Small offline tools share Vue/icon imports and repeated form markup.
@@ -110,4 +122,4 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
   },
-})
+}))

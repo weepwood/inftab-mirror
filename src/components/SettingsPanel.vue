@@ -9,8 +9,8 @@ const CustomThemeEditor = lazyPluginComponent(() => import('./CustomThemeEditor.
 const showThemeEditor = ref(false)
 const ConfigMigration = lazyPluginComponent(() => import('./ConfigMigration.vue'), '正在加载配置迁移…', '配置迁移加载失败。')
 const showMigration = ref(false)
-import { Check, Database, FolderPlus, House, LayoutGrid, Palette, Plus, Search, X } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check, Database, FolderPlus, House, Image, LayoutGrid, Palette, Plus, Search, Timer } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { launcherItems, searchModes, wallpaperChoices } from '../data/defaults'
 import { parseWorkspaceBackup, type WorkspaceBackup } from '../data/backup'
 import { compressImageBlob } from '../data/images'
@@ -20,7 +20,7 @@ import { availableHomeWidgetIds, maxDockItems, type CustomSearchEngine, type Hom
 import { homeWidgetPlugins } from '../plugins/widgetRegistry'
 import { homeWidgetPresets } from '../data/homeWidgetPresets'
 
-const props = withDefaults(defineProps<{ preferences: Preferences; exportError?: string; customEngines?: CustomSearchEngine[]; workspaceTools?: WorkspaceTools }>(), { customEngines: () => [] })
+const props = withDefaults(defineProps<{ preferences: Preferences; exportError?: string; customEngines?: CustomSearchEngine[]; workspaceTools?: WorkspaceTools; targetId?: string; targetSequence?: number }>(), { customEngines: () => [] })
 const transitionEffects: { id: PageTransitionEffect; label: string }[] = [
   { id: 'particles', label: '微粒消散' },
   { id: 'trails', label: '光迹拖尾' },
@@ -32,7 +32,7 @@ const emit = defineEmits<{
   addShortcut: []
   addFolder: []
   exportBackup: []
-  importBackup: [backup: WorkspaceBackup, mode: 'merge' | 'replace']
+  previewBackup: [backup: WorkspaceBackup]
   addSearchEngine: [name: string, template: string]
   removeSearchEngine: [id: string]
 }>()
@@ -40,15 +40,8 @@ const fileInput = ref<HTMLInputElement>()
 const wallpaperFileInput = ref<HTMLInputElement>()
 const wallpaperError = ref('')
 let wallpaperReadId = 0
-const importButton = ref<HTMLButtonElement>()
-const backupDialog = ref<HTMLElement>()
-const pendingBackup = ref<WorkspaceBackup>()
 const importError = ref('')
 let backupReadId = 0
-const backupExportedAtLabel = computed(() => {
-  const timestamp = Date.parse(pendingBackup.value?.exportedAt ?? '')
-  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : '未知'
-})
 const hasLocalWallpaper = computed(() => /^data:image\//i.test(props.preferences.customWallpaper))
 const wallpaperPreview = computed(() => {
   const choice = wallpaperChoices.find(item => item.value === props.preferences.wallpaper) ?? wallpaperChoices[0]!
@@ -64,69 +57,24 @@ const engineErrorField = ref<'name'|'template'>()
 const engineNameInput = ref<HTMLInputElement>(), engineTemplateInput = ref<HTMLInputElement>()
 const manageableLauncherItems = launcherItems.filter((item) => item.action && item.id !== 'settings')
 
+const themeModes = { light: '浅色', dark: '深色', system: '跟随系统' } as const
 const settingsGroups = [
   { id: 'appearance', icon: Palette, label: '外观' },
+  { id: 'wallpaper', icon: Image, label: '墙纸' },
+  { id: 'motion', icon: Timer, label: '动态效果' },
   { id: 'search', icon: Search, label: '搜索' },
-  { id: 'home', icon: House, label: '首页' },
-  { id: 'components', icon: LayoutGrid, label: '组件' },
-  { id: 'data', icon: Database, label: '数据' },
+  { id: 'home', icon: House, label: '快捷入口' },
+  { id: 'components', icon: LayoutGrid, label: '桌面与 Dock' },
+  { id: 'data', icon: Database, label: '数据管理' },
 ] as const
-type SettingsGroupId = (typeof settingsGroups)[number]['id']
-const activeGroup = ref<SettingsGroupId>('appearance')
-const settingsRoot = ref<HTMLElement>()
-const settingsNav = ref<HTMLElement>()
-let panelScrollElement: HTMLElement | null = null
-
-function groupElement(id: SettingsGroupId) {
-  return settingsRoot.value?.querySelector<HTMLElement>(`[data-group="${id}"]`) ?? null
-}
-
-function scrollToGroup(id: SettingsGroupId) {
-  activeGroup.value = id
-  const element = groupElement(id)
-  if (element && typeof element.scrollIntoView === 'function') {
-    element.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
-}
-
-function syncActiveGroup() {
-  const panel = panelScrollElement
-  if (!panel) return
-  const navHeight = panel.classList.contains('mac-settings-panel') && matchMedia('(min-width: 760px)').matches ? 0 : settingsNav.value?.offsetHeight ?? 0
-  const headerHeight = panel.querySelector<HTMLElement>('.panel-header')?.offsetHeight ?? 0
-  const threshold = panel.getBoundingClientRect().top + headerHeight + navHeight + 16
-  let current: SettingsGroupId = settingsGroups[0].id
-  for (const group of settingsGroups) {
-    const element = groupElement(group.id)
-    if (element && element.getBoundingClientRect().top <= threshold) current = group.id
-  }
-  if (panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 4) {
-    current = settingsGroups[settingsGroups.length - 1].id
-  }
-  activeGroup.value = current
-}
-
-onMounted(() => {
-  panelScrollElement = settingsRoot.value?.closest('.side-panel') ?? null
-  panelScrollElement?.addEventListener('scroll', syncActiveGroup, { passive: true })
-  syncActiveGroup()
-})
+const activeGroup = ref<(typeof settingsGroups)[number]['id']>('appearance')
+watch(() => props.targetSequence, () => {
+  if (props.targetId === 'wallpaper') activeGroup.value = 'wallpaper'
+}, { immediate: true })
 
 onBeforeUnmount(() => {
   wallpaperReadId += 1
   backupReadId += 1
-  panelScrollElement?.removeEventListener('scroll', syncActiveGroup)
-  panelScrollElement = null
-})
-
-watch(pendingBackup, async (backup, previous) => {
-  if (backup) {
-    await nextTick()
-    backupDialog.value?.querySelector<HTMLElement>('button:not([disabled])')?.focus()
-  } else if (previous) {
-    await nextTick()
-    importButton.value?.focus()
-  }
 })
 
 function update<K extends keyof Preferences>(key: K, value: Preferences[K]) {
@@ -244,7 +192,6 @@ async function readBackup(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   const readId = ++backupReadId
-  pendingBackup.value = undefined
   importError.value = ''
   if (!file) return
   if (file.size > 10 * 1024 * 1024) {
@@ -254,49 +201,18 @@ async function readBackup(event: Event) {
   try {
     const content = await file.text()
     if (readId !== backupReadId) return
-    const parsedBackup = parseWorkspaceBackup(JSON.parse(content))
-    pendingBackup.value = parsedBackup
+    emit('previewBackup', parseWorkspaceBackup(JSON.parse(content)))
     importError.value = ''
   } catch (error) {
     if (readId !== backupReadId) return
     importError.value = error instanceof Error ? error.message : '无法读取此备份文件。'
   }
 }
-
-function applyImport(mode: 'merge' | 'replace') {
-  if (!pendingBackup.value) return
-  emit('importBackup', pendingBackup.value, mode)
-  pendingBackup.value = undefined
-}
-
-function handleBackupDialogKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    pendingBackup.value = undefined
-    return
-  }
-  if (event.key !== 'Tab' || !backupDialog.value) return
-  const focusable = [...backupDialog.value.querySelectorAll<HTMLElement>('button:not([disabled])')]
-  const first = focusable[0]
-  const last = focusable.at(-1)
-  if (!first || !last) {
-    event.preventDefault()
-    return
-  }
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
 </script>
 
 <template>
-  <div ref="settingsRoot" class="settings-content">
-    <nav ref="settingsNav" class="settings-nav" aria-label="设置分区">
+  <div class="settings-content">
+    <nav class="settings-nav" aria-label="设置分区">
       <button
         v-for="group in settingsGroups"
         :key="group.id"
@@ -304,18 +220,26 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
         :class="{ active: activeGroup === group.id }"
         type="button"
         :aria-current="activeGroup === group.id ? 'true' : undefined"
-        @click="scrollToGroup(group.id)"
+        :data-section="group.id"
+        @click="activeGroup = group.id"
       ><component :is="group.icon" :size="16" aria-hidden="true" /><span>{{ group.label }}</span></button>
+      <p class="local-hint">设置保存在这台设备的浏览器中。</p>
     </nav>
 
-    <div class="settings-group" data-group="appearance">
+    <div v-show="activeGroup === 'appearance'" class="settings-group" data-group="appearance" role="region" aria-label="外观">
+      <h2>外观</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>界面与主题</h3><p>选择外观并设置首页信息</p></div></div>
-      <label class="toggle-row">颜色主题
+      <div class="appearance-picker" role="radiogroup" aria-label="颜色主题">
+        <label v-for="(label, mode) in themeModes" :key="mode" :data-mode="mode">
+          <input type="radio" name="theme-mode" :value="mode" :checked="preferences.themeMode === mode"
+            @change="update('themeMode', mode)" />
+          <span class="appearance-preview" aria-hidden="true"><i></i></span>
+          {{ label }}
+        </label>
+      </div>
+      <label class="toggle-row compact-appearance">颜色主题
         <SelectField aria-label="颜色主题" :model-value="preferences.themeMode" @update:model-value="update('themeMode', $event as ThemeMode)">
-          <option value="light">浅色</option>
-          <option value="dark">深色</option>
-          <option value="system">跟随系统</option>
+          <option v-for="(label, mode) in themeModes" :key="mode" :value="mode">{{ label }}</option>
         </SelectField>
       </label>
       <label class="toggle-row">界面配色
@@ -331,6 +255,10 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
       <button class="button-secondary" type="button" :aria-expanded="showThemeEditor" @click="showThemeEditor = !showThemeEditor">{{ showThemeEditor ? '收起主题编辑器' : '打开主题编辑器' }}</button>
       <CustomThemeEditor v-if="showThemeEditor" :theme="preferences.customTheme" :presets="preferences.themePresets" @apply="update('customTheme', $event)" @update-presets="update('themePresets', $event)" />
     </section>
+    </div>
+
+    <div v-show="activeGroup === 'wallpaper'" class="settings-group" data-group="wallpaper" role="region" aria-label="墙纸">
+      <h2>墙纸</h2>
     <section class="settings-section">
       <div class="section-heading">
         <div><h3>背景图库</h3><p>选择归档壁纸或本地背景主题</p></div>
@@ -378,6 +306,10 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
       <RangeField label="背景暗度" :min="0" :max="0.65" :step="0.05" :model-value="preferences.shade" unit="%" :scale="100" @update:model-value="update('shade',$event)" />
     </section>
 
+    </div>
+
+    <div v-show="activeGroup === 'motion'" class="settings-group" data-group="motion" role="region" aria-label="动态效果">
+      <h2>动态效果</h2>
     <section class="settings-section">
       <div class="section-heading"><div><h3>动画与反馈</h3><p>控制翻页效果和 Dock 悬停动效</p></div></div>
       <p class="settings-subheading">翻页效果</p>
@@ -387,17 +319,18 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
       <RangeField label="翻页动画时长" :min="0" :max="2000" :step="40" :model-value="preferences.pageTransitionMs" unit="ms" @update:model-value="update('pageTransitionMs',$event)" />
       <label class="toggle-row"><span>自动隐藏 Dock</span><input type="checkbox" :checked="preferences.dockAutoHide" @change="update('dockAutoHide', ($event.target as HTMLInputElement).checked)" /></label>
       <label class="toggle-row"><span>Dock 图标放大效果</span><input type="checkbox" :checked="preferences.dockMagnification" @change="update('dockMagnification', ($event.target as HTMLInputElement).checked)" /></label>
-      <label class="toggle-row"><span>Dock 图标跟随首页大小</span><input type="checkbox" :checked="preferences.dockFollowLauncherSize" @change="update('dockFollowLauncherSize', ($event.target as HTMLInputElement).checked)" /></label>
+      <label class="toggle-row"><span>Dock 图标跟随 Launchpad 大小</span><input type="checkbox" :checked="preferences.dockFollowLauncherSize" @change="update('dockFollowLauncherSize', ($event.target as HTMLInputElement).checked)" /></label>
       <RangeField label="Dock 图标大小" :min="32" :max="60" :step="2" :model-value="preferences.dockIconSize" unit="px" :disabled="preferences.dockFollowLauncherSize" @update:model-value="update('dockIconSize',$event)" />
-      <p class="wallpaper-note">跟随首页时同步首页图标设置；窄屏或浏览器放大时会自动缩小。</p>
+      <p class="wallpaper-note">跟随 Launchpad 时同步图标大小，窄屏或浏览器放大时自动缩小。</p>
       <RangeField label="Dock 图标间距" :min="0" :max="16" :step="2" :model-value="preferences.dockIconGap" unit="px" @update:model-value="update('dockIconGap',$event)" />
       <RangeField label="悬停光晕强度" :min="0" :max="100" :step="5" :model-value="preferences.hoverGlow" unit="%" @update:model-value="update('hoverGlow',$event)" />
     </section>
     </div>
 
-    <div class="settings-group" data-group="search">
+    <div v-show="activeGroup === 'search'" class="settings-group" data-group="search" role="region" aria-label="搜索">
+      <h2>搜索</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>搜索栏</h3><p>控制首页搜索栏的显示和尺寸</p></div></div>
+      <div class="section-heading"><div><h3>搜索栏</h3><p>在桌面左侧显示网页搜索，也可通过「显示」菜单临时打开。按 ⌘K 或 Ctrl+K 打开 Spotlight。</p></div></div>
       <label class="toggle-row"><span>显示搜索栏</span><input type="checkbox" :checked="preferences.showSearchBar" @change="update('showSearchBar', ($event.target as HTMLInputElement).checked)" /></label>
       <RangeField label="搜索框宽度" :min="280" :max="1000" :step="10" :model-value="preferences.searchWidth" unit="px" @update:model-value="update('searchWidth',$event)" />
       <RangeField label="搜索框高度" :min="36" :max="100" :step="2" :model-value="preferences.searchHeight" unit="px" @update:model-value="update('searchHeight',$event)" />
@@ -417,12 +350,13 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
     </section>
     </div>
 
-    <div class="settings-group" data-group="home">
+    <div v-show="activeGroup === 'home'" class="settings-group" data-group="home" role="region" aria-label="快捷入口">
+      <h2>快捷入口</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>快捷入口</h3><p>添加新的入口或把多个入口收进文件夹</p></div></div>
+      <div class="section-heading"><div><h3>添加入口</h3><p>添加新的入口或把多个入口收进文件夹</p></div></div>
       <button class="settings-add-shortcut" type="button" @click="emit('addShortcut')"><span aria-hidden="true"><Plus :size="16" /></span> 添加快捷入口</button>
       <button class="settings-add-shortcut folder-add-button" type="button" @click="emit('addFolder')"><span aria-hidden="true"><FolderPlus :size="16" /></span> 新建文件夹</button>
-      <p class="wallpaper-note">也可以直接在首页右键或长按图标进行编辑、拖动排序和固定到 Dock。</p>
+      <p class="wallpaper-note">在桌面或 Launchpad 上右键单击或长按图标，可编辑入口或固定到 Dock。</p>
     </section>
 
     <section class="settings-section">
@@ -435,7 +369,7 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
     </section>
 
     <section class="settings-section">
-      <div class="section-heading"><div><h3>图标与网格</h3><p>经典模式调整网格；桌面模式共用图标大小和名称显示，保持固定坐标。</p></div></div>
+      <div class="section-heading"><div><h3>图标与网格</h3><p>调整 Launchpad 网格。桌面共用图标大小和名称显示，保留已有坐标。</p></div></div>
       <RangeField label="每行图标" :min="2" :max="12" :step="1" :model-value="preferences.columns" unit="" @update:model-value="update('columns',$event)" />
       <RangeField label="每页行数" :min="1" :max="8" :step="1" :model-value="preferences.rows" unit="" @update:model-value="update('rows',$event)" />
       <RangeField label="图标大小" :min="32" :max="160" :step="2" :model-value="preferences.iconSize" unit="px" @update:model-value="update('iconSize',$event)" />
@@ -447,9 +381,10 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
     </section>
     </div>
 
-    <div class="settings-group" data-group="components">
+    <div v-show="activeGroup === 'components'" class="settings-group" data-group="components" role="region" aria-label="桌面与 Dock">
+      <h2>桌面与 Dock</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>首页小组件</h3><p>选择要固定在首页的概览组件</p></div></div>
+      <div class="section-heading"><div><h3>桌面小组件</h3><p>选择要固定在桌面的概览组件</p></div></div>
       <div class="home-widget-presets" aria-label="首页小组件方案">
         <button v-for="preset in homeWidgetPresets" :key="preset.title" class="button-secondary" type="button" :aria-label="`应用${preset.title}组件方案`" @click="applyHomeWidgetPreset(preset.widgetIds)">
           {{ preset.title }}
@@ -466,22 +401,23 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
 
     <section class="settings-section">
       <div class="section-heading"><div><h3>常驻 Dock</h3><p>把常用入口固定在页面底部</p></div></div>
-      <label v-for="item in manageableLauncherItems" :key="`dock-${item.id}`" class="toggle-row">
+      <label v-for="item in launcherItems" :key="`dock-${item.id}`" class="toggle-row">
         <span>固定{{ item.title }}到 Dock</span><input type="checkbox" :checked="preferences.dockItemIds.includes(item.id)" :disabled="!preferences.dockItemIds.includes(item.id) && preferences.dockItemIds.length >= maxDockItems" @change="toggleDockItem(item.id, ($event.target as HTMLInputElement).checked)" />
       </label>
       <p class="wallpaper-note">Dock 会固定显示在页面底部，翻页后也可直接打开。</p>
     </section>
 
     <section class="settings-section">
-      <div class="section-heading"><div><h3>内置面板</h3><p>显示或隐藏首页的快捷面板</p></div></div>
+      <div class="section-heading"><div><h3>内置应用</h3><p>选择要显示在桌面和 Launchpad 的应用</p></div></div>
       <label v-for="item in manageableLauncherItems" :key="item.id" class="toggle-row">
         <span>显示{{ item.title }}</span><input type="checkbox" :checked="!preferences.hiddenLauncherIds.includes(item.id)" @change="toggleLauncher(item.id, ($event.target as HTMLInputElement).checked)" />
       </label>
-      <p class="wallpaper-note">设置入口始终保留，可随时恢复已隐藏的面板。</p>
+      <p class="wallpaper-note">系统设置始终可见，可随时恢复已隐藏的应用。</p>
     </section>
     </div>
 
-    <div class="settings-group" data-group="data">
+    <div v-show="activeGroup === 'data'" class="settings-group" data-group="data" role="region" aria-label="数据管理">
+      <h2>数据管理</h2>
     <section v-if="workspaceTools" class="settings-section">
       <div class="section-heading"><div><h3>选择性配置迁移</h3><p>从现有 JSON 备份中选择配置，保留其他数据。</p></div></div>
       <button class="button-secondary" type="button" :aria-expanded="showMigration" @click="showMigration = !showMigration">{{ showMigration ? '收起配置迁移' : '打开配置迁移' }}</button>
@@ -496,7 +432,7 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
       <div class="section-heading"><div><h3>备份与迁移</h3><p>导出或恢复本机数据</p></div></div>
       <div class="backup-actions">
         <button class="button-secondary" type="button" @click="emit('exportBackup')">导出 JSON 备份</button>
-        <button ref="importButton" class="button-secondary import-backup-button" type="button" @click="fileInput?.click()">导入备份</button>
+        <button class="button-secondary import-backup-button" type="button" @click="fileInput?.click()">导入备份</button>
         <input ref="fileInput" class="visually-hidden" type="file" tabindex="-1" aria-hidden="true" accept="application/json,.json" @change="readBackup" />
       </div>
       <p v-if="importError" class="backup-error" role="alert">{{ importError }}</p>
@@ -511,31 +447,6 @@ function handleBackupDialogKeydown(event: KeyboardEvent) {
       </div>
       <p class="wallpaper-note">只重置页面设置，不会删除快捷入口、待办、笔记等本机数据。</p>
     </section>
-    </div>
-    <p class="local-hint">设置保存在这台设备的浏览器中。</p>
-
-    <div v-if="pendingBackup" class="modal-backdrop backup-backdrop" @click.self="pendingBackup = undefined">
-      <section ref="backupDialog" class="shortcut-dialog backup-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-title" @keydown="handleBackupDialogKeydown">
-        <header><div><h2 id="backup-title">恢复本地备份</h2><p>请先确认导入的数据</p></div><button type="button" aria-label="取消导入" @click="pendingBackup = undefined"><X :size="19" aria-hidden="true" /></button></header>
-        <p class="backup-preview">备份时间：{{ backupExportedAtLabel }}</p>
-        <ul class="backup-counts">
-          <li>{{ pendingBackup.shortcuts.length }} 个快捷入口</li>
-          <li>{{ pendingBackup.folders.length }} 个文件夹</li>
-          <li>{{ pendingBackup.homeWorkspaces?.length ?? 1 }} 个主页工作区</li>
-          <li>{{ pendingBackup.todos.length }} 条待办</li>
-          <li>{{ pendingBackup.habits?.length ?? 0 }} 个习惯</li>
-          <li>{{ pendingBackup.countdowns.length }} 个纪念日</li>
-          <li>{{ pendingBackup.notes.length }} 条笔记</li>
-          <li>{{ pendingBackup.customSearchEngines?.length ?? 0 }} 个自定义搜索引擎</li>
-          <li v-if="pendingBackup.focusTimer">包含专注计时状态</li>
-        </ul>
-        <p class="backup-warning">覆盖会替换当前浏览器中的数据；合并会保留现有项目并按 ID 更新重合内容。</p>
-        <footer>
-          <button class="button-secondary" type="button" @click="pendingBackup = undefined">取消</button>
-          <button class="button-secondary" type="button" @click="applyImport('merge')">合并导入</button>
-          <button class="button-primary" type="button" @click="applyImport('replace')">覆盖导入</button>
-        </footer>
-      </section>
     </div>
   </div>
 </template>

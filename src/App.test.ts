@@ -19,15 +19,32 @@ Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
 
 let wrapper: VueWrapper = null!
 
-async function mountApp(): Promise<VueWrapper> {
-  wrapper = mount(App, { attachTo: document.body })
-  await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true), { timeout: 5_000 })
-  if (JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').showSearchBar) await vi.waitFor(() => expect(wrapper.find('.search-area').exists()).toBe(true))
+async function mountApp(launchpad = false): Promise<VueWrapper> {
+  wrapper = mount(App, { attachTo: document.body, global: { stubs: { transition: false } } })
+  await vi.waitFor(() => {
+    expect(wrapper.find('.desktop-surface').exists()).toBe(true)
+    expect(wrapper.find('.menu-bar').exists()).toBe(true)
+    expect(wrapper.find('.home-dock').exists()).toBe(true)
+  }, { timeout: 5000 })
+  if (launchpad) {
+    await wrapper.get('[data-system="launchpad"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true))
+  } else if (JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').showSearchBar) {
+    await vi.waitFor(() => expect(wrapper.find('.search-area').exists()).toBe(true))
+  }
   return wrapper
 }
 
-async function waitForLauncherSearch() {
-  await vi.waitFor(() => expect(wrapper.find('.launcher-search').exists()).toBe(true))
+async function menuAction(menu: string, item: string) {
+  await wrapper.get(`[data-menu="${menu}"]`).trigger('click')
+  await wrapper.findAll('.desktop-dropdown button').find(button => button.text().includes(item))!.trigger('click')
+  await flushPromises()
+}
+
+async function waitForSpotlight() {
+  await vi.dynamicImportSettled()
+  expect(wrapper.get('.spotlight').attributes('open')).toBeDefined()
+  expect(document.activeElement).toBe(wrapper.get('.spotlight input').element)
 }
 
 async function flushLocalStorageWrites() {
@@ -37,21 +54,28 @@ async function flushLocalStorageWrites() {
 
 async function openLauncher(id: string) {
   const builtin = launcherItems.find((item) => item.id === id || item.title === id)
-  const trigger = builtin
+  const trigger = builtin && !wrapper.find('.launchpad').exists()
+    ? wrapper.get(`.desktop-icon[data-item-id="${builtin.id}"]`)
+    : builtin
     ? wrapper.get(`[data-item-id="${builtin.id}"] .shortcut-open`)
     : wrapper.get(`.shortcut-open[aria-label="打开${id}"]`)
   await trigger.trigger('click')
   await flushPromises()
-  await vi.waitFor(() => expect(wrapper.find('.panel-loading').exists()).toBe(false), { timeout: 5_000 })
+  if (builtin) {
+    await vi.waitFor(() => expect(wrapper.find(`.tool-window[data-panel="${builtin.id}"] .tool-content > :not(.panel-loading)`).exists()).toBe(true), {timeout: 5000})
+  }
+  await vi.waitFor(() => expect(wrapper.findAll('.panel-loading').map(el => el.text())).toEqual([]), { timeout: 5000 })
 }
 
 async function openShortcutEditor() {
+  await wrapper.get('[data-section=home]').trigger('click')
   await wrapper.get('.settings-add-shortcut').trigger('click')
   await vi.waitFor(() => expect(wrapper.find('.shortcut-editor-form').exists()).toBe(true), { timeout: 5_000 })
   await flushPromises()
 }
 
 async function openFolderDialog() {
+  await wrapper.get('[data-section=home]').trigger('click')
   await wrapper.get('.folder-add-button').trigger('click')
   await flushPromises()
   await vi.waitFor(() => expect(wrapper.find('.folder-dialog').exists()).toBe(true), { timeout: 5_000 })
@@ -65,11 +89,14 @@ async function confirmPendingAction() {
 }
 
 async function selectBackupFile(contents: unknown) {
+  await wrapper.get('[data-section=data]').trigger('click')
+  wrapper.get<HTMLButtonElement>('.import-backup-button').element.focus()
   const file = new File(['backup'], 'inftab-backup.json', { type: 'application/json' })
   Object.defineProperty(file, 'text', { value: async () => typeof contents === 'string' ? contents : JSON.stringify(contents) })
   const input = wrapper.get('input[accept="application/json,.json"]')
   Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
   await input.trigger('change')
+  await vi.dynamicImportSettled()
   await flushPromises()
 }
 
@@ -95,6 +122,7 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = null!
   localStorage.clear()
+  sessionStorage.clear()
   document.body.innerHTML = ''
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -105,13 +133,14 @@ afterEach(() => {
 describe('new-tab landmarks', () => {
   it('starts with a clean homepage and opens search on demand', async () => {
     await mountApp()
-    expect(wrapper.find('.home-clock').exists()).toBe(false)
+    await vi.waitFor(() => expect(wrapper.find('.menu-bar .clock-date').exists()).toBe(true))
+    expect(wrapper.get('.menu-bar .clock-time').text()).toMatch(/^\d{2}:\d{2}$/)
     expect(wrapper.find('.search-area').exists()).toBe(false)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(wrapper.find('[aria-label="搜索快捷入口名称或网址"]').exists()).toBe(true))
+    await waitForSpotlight()
   })
   it('offers only direct page dots without previous/next arrow controls', async () => {
-    await mountApp()
+    await mountApp(true)
     expect(wrapper.find('.page-arrow').exists()).toBe(false)
     expect(wrapper.find('[aria-label="上一页"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="下一页"]').exists()).toBe(false)
@@ -126,13 +155,13 @@ describe('new-tab landmarks', () => {
   ])('keeps modifier and middle-click shortcut opening available: $type $options', async ({ type, options }) => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ openShortcutsInNewTab: false }))
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
-    await mountApp()
+    await mountApp(true)
     await wrapper.get('[data-item-id="jd"] .shortcut-open').trigger(type, options)
     expect(open).toHaveBeenCalledWith('https://www.jd.com/', '_blank', 'noopener,noreferrer')
   })
 
   it('provides a skip link and a screen-reader page heading', async () => {
-    await mountApp()
+    await mountApp(true)
 
     expect(document.querySelector('.skip-link')?.getAttribute('href')).toBe('#main-content')
     expect(wrapper.get('main h1').text()).toBe('Infinity 新标签页')
@@ -142,7 +171,7 @@ describe('new-tab landmarks', () => {
 
 describe('new-tab keyboard launcher ordering', () => {
   it('moves a focused launcher and persists the new order', async () => {
-    await mountApp()
+    await mountApp(true)
     const weather = wrapper.get('[data-item-id="weather"] .shortcut-open')
     await weather.trigger('keydown', { key: 'ArrowRight', shiftKey: true })
     await flushLocalStorageWrites()
@@ -159,13 +188,13 @@ describe('new-tab keyboard launcher ordering', () => {
 describe('new-tab Dock pointer drops', () => {
   it('persists the real Dock drop result and restores its order after remount', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ ...defaultPreferences, dockItemIds: ['weather'] }))
-    await mountApp()
+    await mountApp(true)
     await vi.waitFor(() => expect(wrapper.find('.home-dock').exists()).toBe(true))
 
     const dockTarget = wrapper.get('[data-dock-item-id="weather"]').element
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => dockTarget })
     const pointerEvent = (type: string, values: Record<string, unknown>) => Object.assign(new Event(type, { bubbles: true, cancelable: true }), values)
-    wrapper.get('[data-item-id="countdowns"]').element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 }))
+    wrapper.get('.shortcut-cell[data-item-id="countdowns"]').element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 }))
     window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
     window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 30, clientY: 10 }))
 
@@ -177,9 +206,27 @@ describe('new-tab Dock pointer drops', () => {
 
     wrapper.unmount()
     wrapper = null!
-    await mountApp()
-    expect(wrapper.findAll('.home-dock-item').map(item => item.attributes('data-dock-item-id'))).toEqual(['countdowns', 'weather'])
+    await mountApp(true)
+    expect(wrapper.findAll('[data-dock-item-id]').map(item => item.attributes('data-dock-item-id'))).toEqual(['countdowns', 'weather'])
   })
+})
+
+it('keeps a hidden launcher pinned when switching between the grid and desktop', async () => {
+  localStorage.setItem('inftab.preferences.v1', JSON.stringify({ hiddenLauncherIds: ['weather'], dockItemIds: ['weather'] }))
+  await mountApp(true)
+  const weatherPin = '[data-dock-item-id="weather"]'
+  await vi.waitFor(() => expect(wrapper.find(weatherPin).exists()).toBe(true))
+  expect(wrapper.find('[data-item-id="weather"]').exists()).toBe(false)
+
+  await wrapper.get('[data-system="launchpad"]').trigger('click')
+  await vi.waitFor(() => expect(wrapper.find('.desktop-icon[data-item-id="todos"]').exists()).toBe(true))
+  expect(wrapper.find('[data-item-id="weather"]').exists()).toBe(false)
+  expect(wrapper.find(weatherPin).exists()).toBe(true)
+
+  await wrapper.get('[data-system="launchpad"]').trigger('click')
+  await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true))
+  expect(wrapper.find('[data-item-id="weather"]').exists()).toBe(false)
+  expect(wrapper.find(weatherPin).exists()).toBe(true)
 })
 
 describe('new-tab short viewport layout', () => {
@@ -302,17 +349,18 @@ describe('new-tab color theme', () => {
 describe('new-tab built-in launcher visibility', () => {
   it('hides a panel from the grid and restores it from settings', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ ...defaultPreferences, hiddenLauncherIds: ['weather'] }))
-    await mountApp()
+    await mountApp(true)
     await nextTick()
     expect(wrapper.find('[data-item-id="weather"]').exists()).toBe(false)
 
-    await wrapper.get('[aria-label="打开设置"]').trigger('click')
-    await flushPromises()
-    await vi.waitFor(() => expect(wrapper.find('.panel-loading').exists()).toBe(false), { timeout: 5_000 })
+    await openLauncher('settings')
+    await wrapper.get('[data-section=components]').trigger('click')
     const weatherRow = wrapper.findAll('label.toggle-row').find((row) => row.text().includes('显示天气'))!
     const weatherToggle = weatherRow.get('input')
     expect((weatherToggle.element as HTMLInputElement).checked).toBe(false)
-    await wrapper.get('.panel-close').trigger('click')
+    await wrapper.get('.tool-window .close').trigger('click')
+    await wrapper.get('[data-system=launchpad]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true))
     await nextTick()
     const settingsButton = wrapper.get('[data-item-id="settings"] .shortcut-open')
     await settingsButton.trigger('keydown', { key: 'ArrowLeft', shiftKey: true })
@@ -320,9 +368,8 @@ describe('new-tab built-in launcher visibility', () => {
     const reordered = JSON.parse(localStorage.getItem('inftab.launcher-order.v1') ?? '[]') as string[]
     expect(reordered.indexOf('weather')).toBe(0)
 
-    await wrapper.get('[aria-label="打开设置"]').trigger('click')
-    await flushPromises()
-    await vi.waitFor(() => expect(wrapper.find('.panel-loading').exists()).toBe(false), { timeout: 5_000 })
+    await openLauncher('settings')
+    await wrapper.get('[data-section=components]').trigger('click')
     const restoredWeatherRow = wrapper.findAll('label.toggle-row').find((row) => row.text().includes('显示天气'))!
     await restoredWeatherRow.get('input').setValue(true)
     await nextTick()
@@ -406,6 +453,130 @@ describe('focus timer lifecycle', () => {
   })
 })
 
+describe('overlay leave transitions', () => {
+  function setMotion(enabled: boolean) {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === `(prefers-reduced-motion: ${enabled ? 'no-preference' : 'reduce'})`,
+    }))
+  }
+
+  // jsdom doesn't load the application stylesheet. Give Vue a real CSS
+  // transition to wait for, then finish it explicitly instead of sleeping.
+  function holdLeave(selector: string) {
+    const backdrop = wrapper.get<HTMLElement>(selector).element
+    backdrop.style.transitionDuration = '5s'
+    backdrop.style.transitionDelay = '0s'
+    return async () => {
+      await vi.waitFor(() => expect(backdrop.classList.contains('overlay-leave-to')).toBe(true))
+      backdrop.dispatchEvent(new Event('transitionend'))
+      await flushPromises()
+      expect(backdrop.isConnected).toBe(false)
+    }
+  }
+
+  it('keeps the original settings opener through a cancelled folder sheet leave', async () => {
+    setMotion(true)
+    await mountApp()
+    await openLauncher('settings')
+    await wrapper.get('[data-section=home]').trigger('click')
+    const opener = wrapper.get<HTMLButtonElement>('.folder-add-button')
+    opener.element.focus()
+    const focus = vi.spyOn(opener.element, 'focus')
+    await openFolderDialog()
+    const first = wrapper.get('.folder-backdrop').element
+    await wrapper.get('[aria-label="关闭文件夹"]').trigger('click')
+    expect(first.classList.contains('overlay-leave-active')).toBe(true)
+    expect(wrapper.get('#main-content').attributes('inert')).toBeDefined()
+    expect(focus).not.toHaveBeenCalled()
+
+    // Programmatic re-entry can overtake the old transition.
+    await openFolderDialog()
+    expect(first.isConnected).toBe(false)
+    expect(wrapper.findAll('.folder-backdrop')).toHaveLength(1)
+    const finish = holdLeave('.folder-backdrop')
+    await wrapper.get('[aria-label="关闭文件夹"]').trigger('click')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+    await nextTick()
+    expect(wrapper.get('.menu-bar').attributes('inert')).toBeDefined()
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
+    expect(focus).not.toHaveBeenCalled()
+    await finish()
+    expect(wrapper.find('.folder-backdrop').exists()).toBe(false)
+    expect(wrapper.get('#main-content').attributes('inert')).toBeUndefined()
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it.each([
+    ['folder', '.folder-add-button'],
+    ['confirm', '.reset-settings-button'],
+    ['backup', '.import-backup-button'],
+  ])('only releases the top %s dialog after leave', async (type, selector) => {
+    setMotion(true)
+    await mountApp()
+    await openLauncher('settings')
+    await wrapper.get(type === 'folder' ? '[data-section=home]' : '[data-section=data]').trigger('click')
+    const opener = wrapper.get<HTMLButtonElement>(selector)
+    opener.element.focus()
+    if (type === 'folder') await openFolderDialog()
+    else if (type === 'backup') await selectBackupFile(validBackup())
+    else {
+      await opener.trigger('click')
+      await vi.waitFor(() => expect(wrapper.find('.confirm-dialog').exists()).toBe(true))
+    }
+    const finish = holdLeave('.modal-backdrop')
+    await wrapper.get('.modal-backdrop [role]').trigger('keydown', { key: 'Escape' })
+    expect(document.activeElement).not.toBe(opener.element)
+    const background = ['.menu-bar', '#main-content', '.desktop-layer', '.desktop-windows', '.home-dock']
+    for (const selector of background) expect(wrapper.get(selector).attributes('inert')).toBeDefined()
+    await finish()
+    for (const selector of background) expect(wrapper.get(selector).attributes('inert')).toBeUndefined()
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it.each([false, true])('waits for both closing layers after deleting the opener (folder first %s)', async folderFirst => {
+    setMotion(true)
+    const folder = { id: 'folder-test', title: '常用', mark: '▣', color: '#4176e8', shortcutIds: ['jd'] }
+    localStorage.setItem('inftab.folders.v1', JSON.stringify([folder]))
+    localStorage.setItem('inftab.launcher-order.v1', JSON.stringify([folder.id]))
+    await mountApp(true)
+    const opener = wrapper.get<HTMLButtonElement>('[data-item-id="folder-test"] .shortcut-open')
+    opener.element.focus()
+    await opener.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.folder-dialog').exists()).toBe(true))
+    const remove = wrapper.get<HTMLButtonElement>('.folder-dialog .danger-action')
+    remove.element.focus()
+    await remove.trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.confirm-dialog').exists()).toBe(true))
+    const finishFolder = holdLeave('.folder-backdrop')
+    const finishConfirm = holdLeave('.confirm-backdrop')
+    await wrapper.get('.confirm-danger').trigger('click')
+    expect(opener.element.isConnected).toBe(false)
+    await (folderFirst ? finishFolder : finishConfirm)()
+    expect(wrapper.get('.menu-bar').element.hasAttribute('inert')).toBe(true)
+    expect(document.activeElement).not.toBe(wrapper.get('.spotlight-trigger').element)
+    await (folderFirst ? finishConfirm : finishFolder)()
+    expect(wrapper.get('.menu-bar').element.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('.spotlight-trigger').element)
+  })
+
+  it('skips the leave frames when motion is reduced', async () => {
+    setMotion(false)
+    await mountApp()
+    await openLauncher('settings')
+    await wrapper.get('[data-section=home]').trigger('click')
+    const opener = wrapper.get<HTMLButtonElement>('.folder-add-button')
+    opener.element.focus()
+    await openFolderDialog()
+    holdLeave('.folder-backdrop')
+    await wrapper.get('.folder-dialog').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('.folder-backdrop').exists()).toBe(false)
+    expect(wrapper.get('#main-content').element.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+  })
+})
+
 describe('new-tab keyboard search', () => {
   it('filters launcher shortcuts with Ctrl/Command+F and opens a selected result', async () => {
     await mountApp()
@@ -413,42 +584,41 @@ describe('new-tab keyboard search', () => {
     window.dispatchEvent(shortcut)
 
     expect(shortcut.defaultPrevented).toBe(true)
-    await vi.waitFor(() => expect(wrapper.find('input[type="search"]').exists()).toBe(true))
-    const input = wrapper.get('input[type="search"]')
+    await waitForSpotlight()
+    const input = wrapper.get('.spotlight input')
     expect(input.attributes('placeholder')).toBe('搜索快捷入口名称或网址')
-    await waitForLauncherSearch()
     await input.setValue('计算器')
-    expect(wrapper.get('.local-search-results').text()).toContain('计算器')
-    expect(wrapper.findAll('.local-search-result')).toHaveLength(1)
+    expect(wrapper.get('.spotlight').text()).toContain('计算器')
+    expect(wrapper.findAll('.spotlight-option')).toHaveLength(1)
 
     await input.trigger('keydown', { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(wrapper.get('.local-search-result').element)
-    await wrapper.get('.local-search-result').trigger('click')
+    expect(document.activeElement).toBe(input.element)
+    expect(input.attributes('aria-activedescendant')).toBe(wrapper.get('.spotlight-option').attributes('id'))
+    await wrapper.get('.spotlight-option').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('计算器')
-    expect(wrapper.find('.local-search-results').exists()).toBe(false)
+    await vi.waitFor(() => expect(wrapper.get('.window-frame[role="dialog"]').text()).toContain('计算器'))
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
   })
 
   it('keeps empty local searches local and exits with Escape', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showSearchBar: true }))
     await mountApp()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(wrapper.find('input[type="search"]').exists()).toBe(true))
-    const input = wrapper.get('input[type="search"]')
-    await waitForLauncherSearch()
+    await waitForSpotlight()
+    const input = wrapper.get('.spotlight input')
     await input.setValue('there-is-no-matching-shortcut')
-    expect(wrapper.get('.local-search-empty').text()).toContain('没有匹配')
-    await wrapper.get('.search-box').trigger('submit')
-    expect(wrapper.find('.side-panel').exists()).toBe(false)
-    expect(wrapper.find('.local-search-empty').exists()).toBe(true)
+    expect(wrapper.get('.spotlight-empty').text()).toContain('没有匹配')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.find('.tool-window').exists()).toBe(false)
+    expect(wrapper.find('.spotlight-empty').exists()).toBe(true)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await nextTick()
-    expect(wrapper.find('.local-search-results').exists()).toBe(false)
-    expect(input.attributes('placeholder')).toBe('输入并搜索')
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
+    expect(wrapper.get('.search-box input').attributes('placeholder')).toBe('输入并搜索')
   })
 
-  it('focuses search with slash or Ctrl/Command+K', async () => {
+  it('focuses a visible search bar with slash and opens Spotlight with Ctrl/Command+K', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showSearchBar: true }))
     await mountApp()
     const input = wrapper.get('input[type="search"]').element
@@ -462,7 +632,8 @@ describe('new-tab keyboard search', () => {
     const commandK = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })
     window.dispatchEvent(commandK)
     expect(commandK.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(input)
+    await waitForSpotlight()
+    expect(document.activeElement).toBe(wrapper.get('.spotlight input').element)
   })
 
   it('does not intercept typing shortcuts while a text field is active', async () => {
@@ -487,7 +658,7 @@ describe('new-tab keyboard search', () => {
       color: '#abc',
       mark: 'S',
     }))))
-    await mountApp()
+    await mountApp(true)
 
     expect(wrapper.findAll('.page-dots .page-dot')).toHaveLength(4)
     expect(wrapper.find('.page-ellipsis').exists()).toBe(true)
@@ -496,6 +667,136 @@ describe('new-tab keyboard search', () => {
 
     expect(wrapper.get('.page-dots [aria-label="第12页"]').attributes('aria-current')).toBe('page')
     expect(wrapper.findAll('.page-dots .page-dot')).toHaveLength(4)
+  })
+
+  it('routes wheel, grid gaps, cells, arrows and page dots through one controlled page', async () => {
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionMs: 300 }))
+    await mountApp(true)
+    const grid = wrapper.get<HTMLElement>('.shortcut-grid-viewport').element
+    const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+    const page = () => wrapper.get<HTMLElement>('.shortcut-page[aria-hidden="false"]').element
+    const checkPage = (index: number) => {
+      expect(page().dataset.pageIndex).toBe(String(index))
+      expect(wrapper.get('.page-dot[aria-current="page"]').attributes('aria-label')).toBe(`第${index + 1}页`)
+      expect(wrapper.findAll('.shortcut-page').length).toBeLessThanOrEqual(3)
+    }
+    const settle = async () => {
+      track.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'transform' }))
+      await nextTick()
+      expect(track.style.transitionDuration).toBe('0ms')
+      expect(page().style.left).toBe('0%')
+    }
+    const wheel = (deltaX: number) => grid.dispatchEvent(new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true }))
+    const touch = (target: Element, type: string, clientX: number) => {
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        pointerId: 1, pointerType: 'touch', button: 0, clientX, clientY: 20,
+      }))
+    }
+    vi.spyOn(grid, 'clientWidth', 'get').mockReturnValue(400)
+    wheel(45)
+    await nextTick()
+    checkPage(0)
+    expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+    wheel(55)
+    await nextTick()
+    wheel(100)
+    await nextTick()
+    checkPage(1)
+    await settle()
+    const gap = page()
+    touch(gap, 'pointerdown', 250)
+    touch(gap, 'pointermove', 150)
+    await nextTick()
+    checkPage(1)
+    expect(track.style.transform).toBe('translate3d(-25%, 0, 0)')
+    touch(gap, 'pointerup', 150)
+    await nextTick()
+    checkPage(2)
+    await settle()
+    const button = page().querySelector('.shortcut-open')!
+    touch(button, 'pointerdown', 100)
+    touch(button, 'pointermove', 112)
+    touch(button, 'pointerup', 180)
+    await nextTick()
+    checkPage(1)
+    await settle()
+    await wrapper.get('.page-dot[aria-label="第1页"]').trigger('click')
+    checkPage(0)
+    await settle()
+    const last = wrapper.findAll('.page-dot').at(-1)!.attributes('aria-label')
+    page().querySelector<HTMLButtonElement>('.shortcut-open')!.focus()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+    await nextTick()
+    await nextTick()
+    expect(wrapper.get('.page-dot[aria-current="page"]').attributes('aria-label')).toBe(last)
+    expect(page().contains(document.activeElement)).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    await nextTick()
+    await settle()
+    checkPage(0)
+    expect(page().contains(document.activeElement)).toBe(true)
+  })
+
+  it.each(['.shortcut-grid-viewport', '.shortcut-pages', '.shortcut-page', '.shortcut-open'])(
+    'previews a narrow gap swipe delivered to %s and commits just once on release', async selector => {
+      localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionEffect: 'slide', pageTransitionMs: 320 }))
+      await mountApp(true)
+      const grid = wrapper.get<HTMLElement>('.shortcut-grid-viewport').element
+      const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+      const target = wrapper.get(selector).element
+      const width = 354
+      vi.spyOn(grid, 'clientWidth', 'get').mockReturnValue(width)
+      const touch = (type: string, step: number) => {
+        target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch', pointerId: 7, isPrimary: true, button: 0, clientX: 195 - step * width * .055, clientY: 310,
+        }))
+      }
+      const current = () => wrapper.get('.shortcut-page[aria-hidden="false"]').attributes('data-page-index')
+      touch('pointerdown', 0)
+      for (let step = 1; step <= 6; step++) {
+        touch('pointermove', step)
+        await nextTick()
+        expect(current()).toBe('0')
+        expect(track.style.transitionDuration).toBe('0ms')
+        expect(parseFloat(track.style.transform.slice('translate3d('.length))).toBeCloseTo(-5.5 * step)
+      }
+      expect(wrapper.find('.shortcut-drag-ghost').exists()).toBe(false)
+      touch('pointerup', 6)
+      await nextTick()
+      expect(current()).toBe('1')
+      expect(wrapper.get('.page-dot[aria-current="page"]').attributes('aria-label')).toBe('第2页')
+      expect(track.style.transform).toBe('translate3d(-100%, 0, 0)')
+      track.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'transform' }))
+      await nextTick()
+      expect(current()).toBe('1')
+      expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+    },
+  )
+
+  it('clamps the current page on resize and resets to the first page when switching workspaces', async () => {
+    vi.stubGlobal('innerWidth', 480)
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 6, rows: 1 }))
+    localStorage.setItem('inftab.shortcuts.v1', '[]')
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+      { id: 'default', name: 'Home', itemIds: [] },
+      { id: 'work', name: 'Work', itemIds: [], layout: { columns: 3 } },
+    ]))
+    await mountApp(true)
+    const currentPage = () => wrapper.get('.page-dot[aria-current="page"]').attributes('aria-label')
+    await wrapper.get('.page-dot[aria-label="第3页"]').trigger('click')
+    expect(currentPage()).toBe('第3页')
+
+    vi.stubGlobal('innerWidth', 1024)
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(currentPage()).toBe('第2页')
+
+    await wrapper.get('.home-workspace-trigger').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.mission-control').exists()).toBe(true))
+    await wrapper.get('[data-space-id="work"] .mission-space-card').trigger('click')
+    await wrapper.get('[data-system="launchpad"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findAll('.page-dot')).toHaveLength(4))
+    expect(currentPage()).toBe('第1页')
   })
 
   it('closes only the top shortcut dialog before its settings panel', async () => {
@@ -507,19 +808,18 @@ describe('new-tab keyboard search', () => {
     await nextTick()
 
     expect(wrapper.find('.shortcut-dialog').exists()).toBe(false)
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('设置')
+    expect(wrapper.get('.tool-window[role="dialog"]').text()).toContain('设置')
   })
 
   it('keeps homepage search and page shortcuts inactive while the folder dialog is open', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ ...defaultPreferences, showSearchBar: true, columns: 2, rows: 1, pageTransitionEffect: 'slide' }))
-    await mountApp()
-    await wrapper.get('.home-actions .round-action[aria-label="打开设置"]').trigger('click')
-    await flushPromises()
-    await vi.waitFor(() => expect(wrapper.find('.panel-loading').exists()).toBe(false), { timeout: 5_000 })
+    await mountApp(true)
+    await menuAction('Inftab', '系统设置')
+    await vi.waitFor(() => expect(wrapper.find('.settings-content').exists()).toBe(true))
     await openFolderDialog()
     const closeButton = wrapper.get('.folder-dialog [aria-label="关闭文件夹"]').element as HTMLButtonElement
     closeButton.focus()
-    const currentPage = wrapper.get('.page-dots [aria-current="page"]').attributes('aria-label')
+    expect(wrapper.get('.desktop-windows').attributes('inert')).toBeDefined()
 
     for (const options of [
       { key: '/', ctrlKey: false },
@@ -533,38 +833,26 @@ describe('new-tab keyboard search', () => {
       expect(document.activeElement).toBe(closeButton)
     }
 
-    expect(wrapper.get('.page-dots [aria-current="page"]').attributes('aria-label')).toBe(currentPage)
-    expect(wrapper.get('.search-box input[type="search"]').attributes('placeholder')).toBe('输入并搜索')
+    expect(wrapper.find('.spotlight, .launchpad').exists()).toBe(false)
+    expect(wrapper.find('.search-popup').exists()).toBe(false)
   })
 
-  it('traps focus in an open side panel and restores it to the opener', async () => {
-    await mountApp()
-    const opener = wrapper.get('.shortcut-open[aria-label="打开设置"]').element as HTMLButtonElement
-    opener.focus()
+  it('opens settings from Launchpad as a non-modal window and blocks the shell only while editing', async () => {
+    await mountApp(true)
     await openLauncher('settings')
-    await nextTick()
-
-    const panel = wrapper.get('.side-panel[role="dialog"]')
-    const focusable = panel.findAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]):not(.visually-hidden), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]):not(.visually-hidden)')
-    for (const fileInput of panel.findAll('input.visually-hidden')) expect(fileInput.attributes('tabindex')).toBe('-1')
-    const first = focusable[0]!.element as HTMLElement
-    const last = focusable.at(-1)!.element as HTMLElement
-    expect(panel.element.contains(document.activeElement)).toBe(true)
-
-    last.focus()
-    const tabForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    last.dispatchEvent(tabForward)
-    expect(tabForward.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(first)
-
-    const tabBackward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
-    first.dispatchEvent(tabBackward)
-    expect(tabBackward.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(last)
-
-    await wrapper.get('.panel-close').trigger('click')
-    await nextTick()
-    expect(document.activeElement).toBe(opener)
+    const frame = wrapper.get('.window-frame[data-panel=settings]')
+    expect(frame.attributes('role')).toBe('dialog')
+    expect(frame.attributes('aria-label')).toBe('系统设置')
+    expect(frame.attributes('aria-modal')).toBeUndefined()
+    expect(wrapper.find('.launchpad, .side-panel').exists()).toBe(false)
+    expect(wrapper.get('.home-dock').attributes('inert')).toBeUndefined()
+    await openShortcutEditor()
+    for (const selector of ['.desktop-layer', '.desktop-windows', '.home-dock', '.menu-bar']) {
+      expect(wrapper.get(selector).attributes('inert')).toBeDefined()
+    }
+    await wrapper.get('.shortcut-dialog [aria-label="关闭"]').trigger('click')
+    expect(wrapper.get('.desktop-windows').attributes('inert')).toBeUndefined()
+    expect(wrapper.get('.window-frame').element).toBe(frame.element)
   })
 
   it('connects plugin events with colons to the workspace state', async () => {
@@ -581,7 +869,7 @@ describe('new-tab keyboard search', () => {
   it('routes the browser bookmarks launcher to its permission-aware panel', async () => {
     await mountApp()
     await openLauncher('书签')
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('此功能需要浏览器扩展')
+    expect(wrapper.get('.tool-window[role="dialog"]').text()).toContain('此功能需要浏览器扩展')
   })
 
   it('prepopulates a new shortcut from a browser bookmark', async () => {
@@ -652,14 +940,14 @@ describe('new-tab keyboard search', () => {
   it('routes the browser history launcher to its permission-aware panel', async () => {
     await mountApp()
     await openLauncher('history')
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('此功能需要浏览器扩展')
+    expect(wrapper.get('.tool-window[role="dialog"]').text()).toContain('此功能需要浏览器扩展')
   })
 
   it('loads the calendar as a built-in on-demand panel', async () => {
     await mountApp()
     await openLauncher('日历')
 
-    expect(wrapper.get('.side-panel[role="dialog"] h2').text()).toBe('日历')
+    expect(wrapper.get('.window-frame[role="dialog"] strong').text()).toBe('日历')
     expect(wrapper.findAll('.calendar-day')).toHaveLength(42)
   })
 
@@ -667,7 +955,7 @@ describe('new-tab keyboard search', () => {
     await mountApp()
     await openLauncher('focus-timer')
 
-    expect(wrapper.get('.side-panel[role="dialog"] h2').text()).toBe('专注计时')
+    expect(wrapper.get('.window-frame[role="dialog"] strong').text()).toBe('专注计时')
     expect(wrapper.get('[role="timer"]').text()).toBe('25:00')
   })
 
@@ -704,7 +992,7 @@ describe('new-tab keyboard search', () => {
   })
 
   it('creates a folder, opens it, and launches a contained shortcut', async () => {
-    await mountApp()
+    await mountApp(true)
     await openLauncher('settings')
     const columns = wrapper.findAll('.settings-content .range-label').find((label) => label.text().includes('每行图标'))
     await columns!.get('input').setValue('12')
@@ -724,7 +1012,9 @@ describe('new-tab keyboard search', () => {
     expect(wrapper.find('[data-item-id="jd"]').exists()).toBe(false)
     expect(wrapper.find('[data-item-id="tmall"]').exists()).toBe(false)
 
-    await wrapper.get('.panel-close').trigger('click')
+    await wrapper.get('.tool-window .close').trigger('click')
+    await wrapper.get('[data-system=launchpad]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true))
     await openLauncher('工作')
     expect(wrapper.get('.folder-dialog').text()).toContain('京东商城')
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -746,7 +1036,7 @@ describe('new-tab keyboard search', () => {
   })
 
   it('discards folder edits when cancelling', async () => {
-    await mountApp()
+    await mountApp(true)
     await openLauncher('settings')
     const columns = wrapper.findAll('.settings-content .range-label').find((label) => label.text().includes('每行图标'))
     await columns!.get('input').setValue('12')
@@ -755,7 +1045,9 @@ describe('new-tab keyboard search', () => {
     await wrapper.get('.folder-choice input[type="checkbox"]').setValue(true)
     await wrapper.get('.folder-dialog button.button-primary').trigger('click')
     await flushLocalStorageWrites()
-    await wrapper.get('.panel-close').trigger('click')
+    await wrapper.get('.tool-window .close').trigger('click')
+    await wrapper.get('[data-system=launchpad]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.shortcut-grid-wrap').exists()).toBe(true))
     await openLauncher('工作')
     await wrapper.get('.folder-dialog footer button.button-secondary:not(.danger-action)').trigger('click')
 
@@ -990,7 +1282,7 @@ describe('new-tab keyboard search', () => {
     await openLauncher('待办事项')
     expect(wrapper.get('.inline-add input').element).toHaveProperty('disabled', true)
     expect(wrapper.get('.todo-footer').text()).toContain('500 项上限')
-    await wrapper.get('.panel-close').trigger('click')
+    await wrapper.get('.window-frame .close').trigger('click')
 
     await openLauncher('笔记')
     expect(wrapper.get('.note-add').element).toHaveProperty('disabled', true)
@@ -1223,7 +1515,7 @@ describe('new-tab keyboard search', () => {
 
     expect(escape.defaultPrevented).toBe(true)
     expect(wrapper.find('.backup-dialog').exists()).toBe(false)
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('设置')
+    expect(wrapper.get('.tool-window[role="dialog"]').text()).toContain('设置')
     expect(document.activeElement).toBe(wrapper.get('.import-backup-button').element)
   })
 
@@ -1246,11 +1538,11 @@ describe('new-tab keyboard search', () => {
 
 
 describe('homepage quick actions', () => {
-  it('opens a new shortcut directly and restores the toolbar trigger on dismissal', async () => {
+  it('opens a new shortcut directly and restores the File menu trigger on dismissal', async () => {
     await mountApp()
-    const trigger = wrapper.get<HTMLButtonElement>('[aria-label="新建快捷入口"]')
+    const trigger = wrapper.get<HTMLButtonElement>('[data-menu="文件"]')
     trigger.element.focus()
-    await trigger.trigger('click')
+    await menuAction('文件', '新建快捷入口')
     await vi.waitFor(() => expect(wrapper.find('.shortcut-editor-form').exists()).toBe(true))
     await flushPromises()
     expect(wrapper.find('.side-panel').exists()).toBe(false)
@@ -1263,79 +1555,74 @@ describe('homepage quick actions', () => {
     expect(document.activeElement).toBe(trigger.element)
   })
 
-  it('provides a visible local search toggle and back action without changing a hidden-search preference', async () => {
+  it('provides a menu search action and back action without changing a hidden-search preference', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ ...defaultPreferences, showSearchBar: false }))
     await mountApp()
     expect(wrapper.find('.search-area').exists()).toBe(false)
-    const toggle = wrapper.get('[aria-label="查找快捷入口"]')
-    await toggle.trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[aria-label="搜索快捷入口名称或网址"]').exists()).toBe(true))
-    const input = wrapper.get<HTMLInputElement>('[aria-label="搜索快捷入口名称或网址"]')
+    const toggle = wrapper.get('[data-menu=显示]')
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    const input = wrapper.get<HTMLInputElement>('.spotlight input')
     expect(document.activeElement).toBe(input.element)
-    expect(toggle.attributes('aria-pressed')).toBe('true')
-    await waitForLauncherSearch()
+
     await input.setValue('计算器')
-    await wrapper.get('[aria-label="退出快捷入口搜索"]').trigger('click')
+    await wrapper.get('[aria-label="关闭 Spotlight"]').trigger('click')
     await nextTick()
 
     expect(wrapper.find('.search-area').exists()).toBe(false)
     expect(document.activeElement).toBe(toggle.element)
-    expect(toggle.attributes('aria-pressed')).toBe('false')
+
     await flushLocalStorageWrites()
     expect(JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').showSearchBar).toBe(false)
   })
 
-  it('returns from the first result to the search field and restores a durable trigger after opening a panel', async () => {
+  it('keeps combobox focus through arrow navigation and opens a tool window', async () => {
     await mountApp()
-    const toggle = wrapper.get('[aria-label="查找快捷入口"]')
-    await toggle.trigger('click')
-    await vi.waitFor(() => expect(wrapper.find('[aria-label="搜索快捷入口名称或网址"]').exists()).toBe(true))
-    const input = wrapper.get('[aria-label="搜索快捷入口名称或网址"]')
-    await waitForLauncherSearch()
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    const input = wrapper.get('.spotlight input')
     await input.setValue('计算器')
     await input.trigger('keydown', { key: 'ArrowDown' })
-    const result = wrapper.get('.local-search-result')
-    expect(document.activeElement).toBe(result.element)
-    await result.trigger('keydown', { key: 'ArrowUp' })
+    const result = wrapper.get('.spotlight-option')
+    expect(result.attributes('aria-selected')).toBe('true')
+    await input.trigger('keydown', { key: 'ArrowUp' })
     expect(document.activeElement).toBe(input.element)
     await result.trigger('click')
     await flushPromises()
     await vi.waitFor(() => expect(wrapper.find('.panel-loading').exists()).toBe(false))
-    await wrapper.get('.panel-close').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('.tool-window').exists()).toBe(true))
+    await wrapper.get('.window-frame .close').trigger('click')
     await nextTick()
-    expect(document.activeElement).toBe(toggle.element)
+    expect(wrapper.find('.tool-window').exists()).toBe(false)
   })
 
-  it('closes an overlaid panel before exiting the local search underneath it', async () => {
+  it('keeps web search independent from Spotlight and executes a settings action', async () => {
     localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showSearchBar: true }))
     await mountApp()
-    await wrapper.get('[aria-label="查找快捷入口"]').trigger('click')
-    await wrapper.get('[aria-label="搜索快捷入口名称或网址"]').setValue('笔记')
-    await wrapper.get('.home-actions [aria-label="打开设置"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.side-panel').exists()).toBe(true)
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await nextTick()
-    expect(wrapper.find('.side-panel').exists()).toBe(false)
-    expect(wrapper.get<HTMLInputElement>('[aria-label="搜索快捷入口名称或网址"]').element.value).toBe('笔记')
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await nextTick()
-    expect(wrapper.find('[aria-label="退出快捷入口搜索"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(wrapper.get('[aria-label="输入并搜索"]').element)
+    const web = wrapper.get<HTMLInputElement>('.search-box input')
+    await web.setValue('web draft')
+    await web.trigger('keydown', { key: 'k', metaKey: true })
+    await waitForSpotlight()
+    const search = wrapper.get<HTMLInputElement>('.spotlight input')
+    expect(search.element.value).toBe('')
+    await search.setValue('系统设置')
+    await search.trigger('keydown', { key: 'Enter' })
+    await vi.waitFor(() => expect(wrapper.find('.settings-content').exists()).toBe(true))
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
+    expect(web.element.value).toBe('web draft')
+    expect(wrapper.get('.desktop-windows').attributes('inert')).toBeUndefined()
   })
 })
 
-
 describe('cross-workspace launcher discovery', () => {
-  it('opens the first visible result on form submission through the lazy search boundary', async () => {
+  it('opens the first visible result on Enter through the lazy search boundary', async () => {
     await mountApp()
-    await wrapper.get('[aria-label="查找快捷入口"]').trigger('click')
-    await waitForLauncherSearch()
-    await wrapper.get('[aria-label="搜索快捷入口名称或网址"]').setValue('计算器')
-    await wrapper.get('.search-box').trigger('submit')
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    await wrapper.get('.spotlight input').setValue('计算器')
+    await wrapper.get('.spotlight input').trigger('keydown', { key: 'Enter' })
     await flushPromises()
-    expect(wrapper.get('.side-panel[role="dialog"]').text()).toContain('计算器')
+    await vi.waitFor(() => expect(wrapper.get('.window-frame[role="dialog"]').text()).toContain('计算器'))
   })
 
   it.each(['shortcut', 'folder'])('selects the owning workspace only when a foreign %s result opens', async (kind) => {
@@ -1350,46 +1637,49 @@ describe('cross-workspace launcher discovery', () => {
     localStorage.setItem('inftab.active-home-workspace.v1', JSON.stringify('default'))
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     await mountApp()
-    await wrapper.get('[aria-label="查找快捷入口"]').trigger('click')
-    await waitForLauncherSearch()
-    await wrapper.get('[aria-label="搜索快捷入口名称或网址"]').setValue(kind === 'shortcut' ? 'Remote target' : 'Team links')
-    expect(wrapper.findAll('.local-search-result')).toHaveLength(0)
-    await wrapper.get('.launcher-search-scopes button:nth-child(2)').trigger('click')
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    await wrapper.get('.spotlight input').setValue(kind === 'shortcut' ? 'Remote target' : 'Team links')
+    expect(wrapper.findAll('.spotlight-option')).toHaveLength(0)
+    await wrapper.get('.spotlight-scopes button:nth-child(2)').trigger('click')
     await flushLocalStorageWrites()
     expect(JSON.parse(localStorage.getItem('inftab.active-home-workspace.v1')!)).toBe('default')
-    const result = kind === 'shortcut' ? wrapper.get('[role="option"][aria-label="工作 · Team links · Remote target"]') : wrapper.get('[role="option"][aria-label="工作 · Team links"]')
+    const result = wrapper.findAll('.spotlight-option').find(option =>
+      option.text().startsWith(kind === 'shortcut' ? link.title : folder.title))!
+    expect(result.text()).toContain('工作')
+    if (kind === 'shortcut') expect(result.text()).toContain(folder.title)
     await result.trigger('click')
     await flushPromises()
     await flushLocalStorageWrites()
     expect(JSON.parse(localStorage.getItem('inftab.active-home-workspace.v1')!)).toBe('work')
-    expect(wrapper.find('.launcher-search').exists()).toBe(false)
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
     if (kind === 'shortcut') expect(open).toHaveBeenCalledWith(link.url, '_blank', 'noopener,noreferrer')
     else {
-      await vi.waitFor(() => expect(wrapper.find('.folder-dialog').exists()).toBe(true))
-      expect(wrapper.get('.folder-dialog').text()).toContain('Remote target')
+      await vi.waitFor(() => expect(wrapper.find('.finder').exists()).toBe(true))
+      expect(wrapper.get('.finder').text()).toContain('Remote target')
       expect(open).not.toHaveBeenCalled()
     }
   })
 
-  it.each([false, true])('creates from an empty search and returns focus to a durable toolbar button: folder %s', async (folder) => {
+  it.each([false, true])('creates from an empty search and returns focus to the original menu trigger: folder %s', async (folder) => {
     await mountApp()
-    await wrapper.get('[aria-label="查找快捷入口"]').trigger('click')
-    await waitForLauncherSearch()
-    await wrapper.findAll('.launcher-search-actions button')[folder ? 1 : 0]!.trigger('click')
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    await wrapper.findAll('.spotlight-empty button')[folder ? 1 : 0]!.trigger('click')
     await flushPromises()
     const dialog = folder ? '.folder-dialog' : '.shortcut-dialog'
     await vi.waitFor(() => expect(wrapper.find(dialog).exists()).toBe(true))
-    expect(wrapper.find('.launcher-search').exists()).toBe(false)
+    expect(wrapper.find('.spotlight').exists()).toBe(false)
     await wrapper.get(`${dialog} [aria-label="${folder ? '关闭文件夹' : '关闭'}"]`).trigger('click')
     await flushPromises()
-    expect(document.activeElement).toBe(wrapper.get('[aria-label="查找快捷入口"]').element)
+    expect(document.activeElement).toBe(wrapper.get('[data-menu=显示]').element)
   })
 
   it('lets a search-results wheel scroll without navigating the homepage behind it', async () => {
-    await mountApp()
-    await wrapper.get('[aria-label="查找快捷入口"]').trigger('click')
-    await waitForLauncherSearch()
-    await wrapper.get('.launcher-search').trigger('wheel', { deltaY: 100 })
+    await mountApp(true)
+    await menuAction('显示', '查找快捷入口')
+    await waitForSpotlight()
+    await wrapper.get('.spotlight').trigger('wheel', { deltaY: 100 })
     expect(wrapper.get('.page-dot[aria-current="page"]').attributes('aria-label')).toBe('第1页')
   })
 })
@@ -1413,7 +1703,7 @@ describe('actionable homepage tasks', () => {
     await openLauncher('todos')
     expect(wrapper.get('.todo-list').text()).toContain('Plan tomorrow')
     await wrapper.get('.todo-list .todo-check').trigger('click')
-    await wrapper.get('.panel-close').trigger('click')
+    await wrapper.get('.window-frame .close').trigger('click')
     await flushPromises()
     expect(wrapper.get('.widget-todo .home-widget-metric').text()).toBe('还有 1 项待完成')
   })

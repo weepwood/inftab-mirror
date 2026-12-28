@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { trapOverlayTab, isComposingKey } from '../composables/overlayFocus'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { FolderOpen, Pencil, Trash2, X } from '@lucide/vue'
 import type { Shortcut, ShortcutFolder } from '../types'
 import { createLocalId } from '../data/createId'
@@ -15,10 +15,10 @@ const emit = defineEmits<{
   openAllShortcuts: [shortcuts: Shortcut[]]
 }>()
 
-const editing = ref(!props.folder)
-const title = ref(props.folder?.title ?? '')
-const color = ref(props.folder?.color ?? '#4176e8')
-const selectedIds = ref([...(props.folder?.shortcutIds ?? [])])
+const editing = ref(false)
+const title = ref('')
+const color = ref('')
+const selectedIds = ref<string[]>([])
 const error = ref('')
 const dialog = ref<HTMLElement>()
 const titleInput = ref<HTMLInputElement>()
@@ -27,15 +27,16 @@ const folderShortcutItems = computed(() => selectedIds.value.flatMap((id) => {
   const shortcut = shortcutById.value.get(id)
   return shortcut ? [shortcut] : []
 }))
-let returnFocusTarget: HTMLElement | undefined
+const returnFocusTarget = document.activeElement
 
-watch(() => props.folder, (folder) => {
+function resetDraft(folder?: ShortcutFolder) {
   editing.value = !folder
   title.value = folder?.title ?? ''
   color.value = folder?.color ?? '#4176e8'
   selectedIds.value = [...(folder?.shortcutIds ?? [])]
   error.value = ''
-})
+}
+watch(() => props.folder, resetDraft, { immediate: true })
 
 function focusInitialElement() {
   if (editing.value) titleInput.value?.focus()
@@ -43,18 +44,13 @@ function focusInitialElement() {
     ?? dialog.value?.querySelector<HTMLElement>('header button'))?.focus()
 }
 
-watch(editing, async () => {
-  await nextTick()
-  focusInitialElement()
-})
-
-onMounted(async () => {
-  returnFocusTarget = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  await nextTick()
-  focusInitialElement()
-})
+watch(editing, focusInitialElement, { flush: 'post' })
+onMounted(focusInitialElement)
 onBeforeUnmount(() => {
-  if (returnFocusTarget?.isConnected) returnFocusTarget.focus()
+  // An inert opener is restored by App after the backdrop has left.
+  if (returnFocusTarget instanceof HTMLElement && returnFocusTarget.isConnected && !returnFocusTarget.closest('[inert]')) {
+    returnFocusTarget.focus()
+  }
 })
 
 function toggleShortcut(id: string, checked: boolean) {
@@ -71,15 +67,8 @@ function shortcutIconSource(shortcut: Shortcut) {
 }
 
 function cancelEditing() {
-  if (!props.folder) {
-    emit('close')
-    return
-  }
-  title.value = props.folder.title
-  color.value = props.folder.color
-  selectedIds.value = [...props.folder.shortcutIds]
-  error.value = ''
-  editing.value = false
+  if (props.folder) resetDraft(props.folder)
+  else emit('close')
 }
 
 function handleDialogKeydown(event: KeyboardEvent) {

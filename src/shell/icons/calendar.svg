@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="paper" x2=".05" y2="1">
+      <stop stop-color="#e0dee3"/><stop offset=".21" stop-color="#fff"/><stop offset=".78" stop-color="#fafafa"/><stop offset="1" stop-color="#dedce1"/>
+    </linearGradient>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#ff725d"/><stop offset="1" stop-color="#fa3244"/>
+    </linearGradient>
+    <rect id="day" height="10" width="10" rx="3"/>
+    <g id="week"><use href="#day" x="13"/><use href="#day" x="29"/><use href="#day" x="45"/><use href="#day" x="61"/><use href="#day" x="77"/></g>
+  </defs>
+  <path fill="url(#paper)" d="M0 24h100v76H0z"/>
+  <path fill="url(#red)" d="M0 0h100v28H0z"/>
+  <path stroke="#d02132" d="M0 28h100"/>
+  <path stroke="#fff" stroke-width="5" stroke-linecap="round" d="M26 10v9m48-9v9"/>
+  <g fill="#555761"><use href="#week" y="40"/><use href="#week" y="58"/><use href="#week" y="76"/></g>
+  <circle cx="66" cy="63" r="9" fill="#ff3949"/>
+</svg>

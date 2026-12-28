@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { Search } from '@lucide/vue'
+import { navigateMenu } from '../components/menuNavigation'
+import type { Preferences } from '../types'
+import { useCompactShell } from './shellState'
+
+const props = defineProps<{ preferences: Preferences; blocked: boolean; launchpad: boolean }>()
+const emit = defineEmits<{ run: [id: string]; update: [patch: Partial<Preferences>] }>()
+const root = ref<HTMLElement>()
+const active = ref('')
+const compact = useCompactShell()
+const menus = {
+  Inftab: [['panel:settings', '系统设置…'], ['layout', '布局与小组件…'], ['minimal', '进入极简模式']],
+  文件: [['desktop:finder', '打开 Finder'], ['add', '新建快捷入口'], ['desktop:folder', '新建文件夹']],
+  显示: [['launchpad', 'Launchpad', 'F4'], ['find', '查找快捷入口', '⌘F'], ['spotlight', 'Spotlight', '⌘K'], ['web', '网页搜索'], ['home', '回到首页']],
+  窗口: [['desktop:overview', 'Mission Control', 'F3'], ['desktop:finder', 'Finder']],
+}
+const groups = computed<Record<string, string[][]>>(() => compact.value
+  ? { Inftab: menus.Inftab, 更多: [...menus.文件, ...menus.显示, menus.窗口[0]!] }
+  : menus)
+const labels = computed(() => Object.keys(groups.value))
+const switches = { dockMagnification: 'Dock 放大', dockAutoHide: '自动隐藏 Dock', showNames: '图标名称', showClock: '显示时间和日期' }
+function close(restore = false) {
+  const previous = active.value
+  active.value = ''
+  if (restore) root.value?.querySelector<HTMLButtonElement>('[data-menu="' + previous + '"]')?.focus()
+}
+function open(label: string, last = false) {
+  active.value = label
+  void nextTick(() => {
+    const items = root.value?.querySelectorAll<HTMLButtonElement>('[role=menuitem]')
+    items?.[last ? items.length - 1 : 0]?.focus({ preventScroll: true })
+  })
+}
+function toggle(label: string) {
+  if (active.value === label) close(true)
+  else open(label)
+}
+function keys(event: KeyboardEvent) {
+  const label = (event.target as HTMLElement).dataset.menu
+  const index = labels.value.indexOf(active.value)
+  if (event.key === 'Escape' && active.value) close(true)
+  else if (label && ['ArrowDown','ArrowUp'].includes(event.key)) open(label, event.key === 'ArrowUp')
+  else if (index >= 0 && ['ArrowLeft','ArrowRight'].includes(event.key))
+    open(labels.value[(index + (event.key === 'ArrowRight' ? 1 : -1) + labels.value.length) % labels.value.length]!)
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+}
+function outside(event: PointerEvent | FocusEvent) {
+  if (!(event.target as Element)?.closest('.menu-anchor')) close()
+}
+function run(id: string) {
+  close(true)
+  emit('run', id)
+}
+watch([compact, () => props.blocked], () => close())
+onMounted(() => {
+  document.addEventListener('pointerdown', outside, true)
+  document.addEventListener('focusin', outside)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', outside, true)
+  document.removeEventListener('focusin', outside)
+})
+</script>
+
+<template>
+  <header ref="root" class="menu-bar" :inert="blocked || undefined" @keydown="keys">
+    <nav class="desktop-menus" aria-label="桌面功能菜单">
+      <div v-for="(items, label) in groups" :key="label" class="menu-anchor"
+        @mouseenter="labels.includes(active) && active !== label && open(label)">
+        <button :data-menu="label" aria-haspopup="menu" :aria-expanded="active === label" @click="toggle(label)">{{ label }}</button>
+        <div v-if="active === label" class="desktop-dropdown" role="menu" :aria-label="label + '菜单'" @keydown="navigateMenu">
+          <button v-for="[id, title, key] in items" :key="id" role="menuitem" @click="run(id!)">
+            {{ id === 'launchpad' && launchpad ? '显示桌面' : title }}<kbd v-if="key">{{ key }}</kbd>
+          </button>
+          <small v-if="label === 'Inftab'">渝ICP备15002199号-1</small>
+        </div>
+      </div>
+    </nav>
+    <slot />
+    <button class="spotlight-trigger" aria-label="打开 Spotlight" data-title="Spotlight (⌘K)" @click="run('spotlight')"><Search :size="16" /></button>
+    <div class="menu-anchor">
+      <button data-menu="控制中心" aria-label="控制中心" aria-haspopup="menu" :aria-expanded="active === '控制中心'" @click="toggle('控制中心')"><i class="control-symbol" /></button>
+      <div v-if="active === '控制中心'" class="desktop-dropdown control-center" role="menu" aria-label="控制中心" @keydown="navigateMenu">
+        <div class="appearance-switch" role="group" aria-label="外观">
+          <button v-for="(title, mode) in { light: '浅色', dark: '深色', system: '自动' }" :key="mode"
+            role="menuitem" :aria-pressed="preferences.themeMode === mode" @click="emit('update', {themeMode: mode})">{{ title }}</button>
+        </div>
+        <button v-for="(title, key) in switches" :key="key" :data-control="key" role="menuitem" :aria-pressed="preferences[key]"
+          @click="emit('update', { [key]: !preferences[key] })">{{ title }}<i /></button>
+      </div>
+    </div>
+    <slot name="clock" />
+  </header>
+</template>

@@ -25,27 +25,24 @@ async function seed(page: Page, records: Record<string, unknown>) {
 }
 
 async function openTool(page: Page, title: string) {
-  await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill(title)
+  await page.keyboard.press('Control+f')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill(title)
   await page.getByRole('option', { name: title, exact: true }).click()
   await expect(page.getByRole('dialog', { name: title, exact: true })).toBeVisible()
 }
 
-test('the phone toolbar creates a shortcut directly without overlapping the brand', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 760 })
-  // Measure both boxes in the same rendering state after resize. Preserve the
-  // 8px gap contract even while crossing responsive breakpoints repeatedly.
-  const gap=()=>page.evaluate(()=>{
-    const brand=document.querySelector('.home-brand')!.getBoundingClientRect()
-    const toolbar=document.querySelector('.home-actions')!.getBoundingClientRect()
-    return toolbar.x-brand.right
-  })
-  for(const width of [320,360,480,320]){
+test('the phone menu creates a shortcut without overlapping search or controls', async ({ page }) => {
+  for (const width of [320,360,480,320]) {
     await page.setViewportSize({width,height:760})
-    await expect.poll(gap).toBeGreaterThanOrEqual(8)
+    const bar = page.locator('.menu-bar')
+    await expect(bar.locator('[data-menu="更多"]')).toBeVisible()
+    const buttons = await bar.locator('button').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect()))
+    for (let i=1; i<buttons.length; i++) expect(buttons[i]!.left).toBeGreaterThanOrEqual(buttons[i-1]!.right)
+    expect(buttons.at(-1)!.right).toBeLessThanOrEqual(width)
   }
-  const create = page.getByRole('button', { name: '新建快捷入口', exact: true })
+  const create = page.locator('[data-menu="更多"]')
   await create.click()
+  await page.getByRole('menuitem', { name: '新建快捷入口', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '添加快捷入口', exact: true })
   await dialog.getByPlaceholder('例如：GitHub').fill('Quick launch')
   await dialog.getByPlaceholder('https://example.com').fill('https://quick.example/path')
@@ -54,8 +51,8 @@ test('the phone toolbar creates a shortcut directly without overlapping the bran
   await expect(create).toBeFocused()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
-  await page.getByRole('button', { name: '查找快捷入口', exact: true }).click()
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('quick.example')
+  await page.keyboard.press('Control+f')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('quick.example')
   await expect(page.getByRole('option', { name: /Quick launch/ })).toBeVisible()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))).toContain('Quick launch')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
@@ -64,33 +61,28 @@ test('the phone toolbar creates a shortcut directly without overlapping the bran
 test('visible local search works with a hidden search bar and supports a keyboard round trip', async ({ page }) => {
   await seed(page, { 'inftab.preferences.v1': { showSearchBar: false, themeMode: 'dark' } })
   await expect(page.locator('.search-area')).toHaveCount(0)
-  const toggle = page.getByRole('button', { name: '查找快捷入口', exact: true })
+  const toggle = page.locator('[data-menu="显示"]')
   await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  await page.mouse.move(0, 0)
-  await expect(toggle).toHaveCSS('background-color', 'rgb(44, 64, 52)')
-  const search = page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' })
+  await page.getByRole('menuitem', { name: /查找快捷入口/ }).click()
+  const search = page.getByRole('combobox', { name: '搜索快捷入口名称或网址' })
   await expect(search).toBeFocused()
   await search.fill('计算器')
   await search.press('ArrowDown')
   const result = page.getByRole('option', { name: '计算器', exact: true })
-  await expect(result).toBeFocused()
-  await result.press('ArrowUp')
+  await expect(result).toHaveAttribute('aria-selected','true')
   await expect(search).toBeFocused()
-  await page.getByRole('button', { name: '退出快捷入口搜索' }).click()
+  await search.press('Escape')
   await expect(page.locator('.search-area')).toHaveCount(0)
   await expect(toggle).toBeFocused()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-
-  await toggle.click()
+  await page.keyboard.press('Control+f')
   await search.fill('计算器')
   // The lazy result view intentionally ignores Enter until a visible result exists.
   await expect(result).toBeVisible()
   await search.press('Enter')
   const panel = page.getByRole('dialog', { name: '计算器', exact: true })
   await expect(panel).toBeVisible()
-  await panel.getByRole('button', { name: '关闭', exact: true }).click()
-  await expect(toggle).toBeFocused()
+  await panel.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  await expect(panel).toHaveCount(0)
   await expect(page.locator('.search-area')).toHaveCount(0)
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('inftab.preferences.v1') ?? '{}').showSearchBar)).toBe(false)
 })
@@ -161,7 +153,7 @@ test('clearing completed tasks stays global and requires confirmation under an a
   await expect(panel.locator('.todo-list li')).toHaveCount(1)
   await clear.click()
   await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
-  await expect(panel.getByRole('button', { name: '关闭', exact: true })).toBeFocused()
+  await expect(panel).toBeFocused()
   await panel.getByRole('button', { name: '重置筛选', exact: true }).click()
   await expect(panel.locator('.todo-list li')).toHaveCount(1)
   await expect(panel.locator('.todo-list')).toHaveText('Keep this open task')

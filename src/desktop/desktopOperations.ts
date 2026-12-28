@@ -2,15 +2,15 @@ import type { Ref } from 'vue'
 import type { Shortcut, ShortcutFolder } from '../types'
 import type { HomeWorkspace } from '../data/homeWorkspaces'
 import type { WorkspaceBackup } from '../data/backup'
-import { flushStoredState, discardStoredWrite } from '../composables/useStoredState'
+import { flushStoredState, discardStoredWrite, matchesStoredBaseline } from '../composables/useStoredState'
 import { captureHistory } from '../data/backupHistory'
 import { OperationHistory } from './operationHistory'
 import { sanitizeLauncherOrder, sanitizeShortcuts, sanitizeFolders } from '../data/sanitize'
 import { beginIntent,finishIntent,readIntent,readTransactionValues,replayIntent,canReplay,transactionKeys,type TransactionValues } from './transactionIntent'
 import { createLocalId } from '../data/createId'
-import { planWorkspaceMove,planFolderMembership,planPaste,planFolderNesting,type DesktopMutation } from './ownership'
+import { planWorkspaceMove,planFolderMembership,planPaste,planFolderNesting,planWorkspaceRemoval,type DesktopMutation } from './ownership'
 
-type MutationState={workspaces:Ref<HomeWorkspace[]>;folders:Ref<ShortcutFolder[]>;shortcuts:Ref<Shortcut[]>;launcherOrder:Ref<string[]>;createBackup:()=>WorkspaceBackup}
+type MutationState={preferences:Ref<WorkspaceBackup['preferences']>;workspaces:Ref<HomeWorkspace[]>;folders:Ref<ShortcutFolder[]>;shortcuts:Ref<Shortcut[]>;launcherOrder:Ref<string[]>;createBackup:()=>WorkspaceBackup}
 const signature=(snapshot:WorkspaceBackup)=>JSON.stringify({...snapshot,exportedAt:''})
 type Domain = {shortcuts:Shortcut[];folders:ShortcutFolder[];workspaces:HomeWorkspace[];launcherOrder:string[];dockItemIds:string[]}
 const domainSignature=(domain:Domain)=>JSON.stringify(domain)
@@ -39,6 +39,26 @@ function prepare(action:Exclude<DesktopMutation,{kind:'undo'|'redo'}|{kind:'reco
   const next=planFolderMembership(input,action.ids,action.folderId)
   if(!next)return '入口或文件夹归属已变化，请重新选择。'
   return ()=>{state.folders.value=next;return undefined}
+ }
+ if(action.kind==='remove-space'){
+  if(action.expected && action.expected!==JSON.stringify(input.workspaces.find(w=>w.id===action.id)))return 'Space 在确认期间已变化，请重新确认。'
+  const next=planWorkspaceRemoval(input,action.id)
+  if(!next)return 'Space 已变化或不能删除默认 Space，请重新打开 Mission Control。'
+  return ()=>{state.folders.value=next.folders;state.workspaces.value=next.workspaces;return undefined}
+ }
+ if(action.kind==='delete'){
+  const ids=[...new Set(action.ids)]
+  const owner=state.workspaces.value.find(workspace=>workspace.id===action.workspaceId)
+  const removable=new Set([...input.shortcutIds,...input.folders.map(folder=>folder.id)])
+  if(!ids.length||!owner||ids.some(id=>!removable.has(id)||!owner.itemIds.includes(id)))return '所选桌面项目已变化，请重新选择。'
+  const selected=new Set(ids)
+  return ()=>{
+   state.shortcuts.value=state.shortcuts.value.filter(item=>!selected.has(item.id))
+   state.folders.value=state.folders.value.filter(folder=>!selected.has(folder.id)).map(folder=>({...folder,shortcutIds:folder.shortcutIds.filter(id=>!selected.has(id))}))
+   state.workspaces.value=state.workspaces.value.map(workspace=>({...workspace,itemIds:workspace.itemIds.filter(id=>!selected.has(id)),desktop:workspace.desktop?{...workspace.desktop,positions:Object.fromEntries(Object.entries(workspace.desktop.positions).filter(([id])=>!selected.has(id)))}:undefined}))
+   state.launcherOrder.value=state.launcherOrder.value.filter(id=>!selected.has(id))
+   return undefined
+  }
  }
  if(action.kind==='move'){
   const next=planWorkspaceMove(input,action.ids,action.workspaceId)
@@ -73,6 +93,7 @@ async function guardedMutation(action:DesktopMutation,state:MutationState):Promi
  if(busy)return '另一个桌面操作正在保存，请稍后重试。'
  busy=true
  try{
+  const initial=action.kind==='recover'?undefined:domain(state)
   const pending=await readIntent()
   if(action.kind==='recover'){
    if(!pending||pending.id!==action.id)return '事务记录已变化，请重新检查。'
@@ -95,6 +116,7 @@ async function guardedMutation(action:DesktopMutation,state:MutationState):Promi
   }
   if(pending)return '有未完成的桌面事务，请先恢复。'
   const before=domain(state)
+  if(initial && domainSignature(initial)!==domainSignature(before))return '入口或布局已变化，请重新操作。'
   const plan=action.kind==='undo'||action.kind==='redo'?history.plan(action.kind,before):undefined
   if(plan&&'error' in plan)return plan.error
   const staged={...state,shortcuts:{value:before.shortcuts} as Ref<Shortcut[]>,folders:{value:before.folders} as Ref<ShortcutFolder[]>,launcherOrder:{value:before.launcherOrder} as Ref<string[]>,workspaces:{value:before.workspaces} as Ref<HomeWorkspace[]>}
@@ -105,25 +127,29 @@ async function guardedMutation(action:DesktopMutation,state:MutationState):Promi
   const next:Domain={shortcuts:staged.shortcuts.value,folders:sanitizeFolders(staged.folders.value,staged.shortcuts.value),workspaces:staged.workspaces.value,launcherOrder:[],dockItemIds:before.dockItemIds}
   next.launcherOrder=sanitizeLauncherOrder(staged.launcherOrder.value,next.shortcuts,next.folders)
   if(domainSignature(before)===domainSignature(next))return
-  if(before.dockItemIds.some(id=>before.shortcuts.some(s=>s.id===id)&&!next.shortcuts.some(s=>s.id===id)))return '操作会移除 Dock 正在使用的入口，请先调整 Dock。'
+  if(before.dockItemIds.some(id=>before.shortcuts.some(s=>s.id===id)&&!next.shortcuts.some(s=>s.id===id)||before.folders.some(f=>f.id===id)&&!next.folders.some(f=>f.id===id)))return '操作会移除 Dock 正在使用的入口，请先调整 Dock。'
   const cells=[state.shortcuts,state.folders,state.launcherOrder,state.workspaces]
+  const current=readTransactionValues()
+  const preferencesCurrent=()=>matchesStoredBaseline(state.preferences,localStorage.getItem('inftab.preferences.v1'))
+  if(!preferencesCurrent()||transactionKeys.some((key,index)=>!matchesStoredBaseline(cells[index]!,current[key])))return '本地存储已变化或不可读，请先导出备份并刷新。'
   if(cells.map(flushStoredState).some(ok=>!ok))return '现有入口数据尚未保存，请先处理存储错误。'
   const fingerprint=()=>JSON.stringify(readTransactionValues())
   const snapshot=state.createBackup(),expected=signature(snapshot),stored=fingerprint()
   await captureHistory(snapshot,'before-change')
-  if(signature(state.createBackup())!==expected||fingerprint()!==stored)return '备份期间数据已变化，请重新操作。'
+  if(!preferencesCurrent()||signature(state.createBackup())!==expected||fingerprint()!==stored)return '备份期间数据已变化，请重新操作。'
   const rawBefore=readTransactionValues()
   const values=[next.shortcuts,next.folders,next.launcherOrder,next.workspaces]
   const oldValues=[before.shortcuts,before.folders,before.launcherOrder,before.workspaces]
   const rawAfter=Object.fromEntries(transactionKeys.map((key,index)=>[key,JSON.stringify(values[index])===JSON.stringify(oldValues[index])?rawBefore[key]:JSON.stringify(values[index])])) as TransactionValues
   const intent=await beginIntent(rawBefore,rawAfter)
-  if(signature(state.createBackup())!==expected||fingerprint()!==stored){await finishIntent(intent.id);return '事务准备期间数据已变化，请重新操作。'}
+  if(!preferencesCurrent()||signature(state.createBackup())!==expected||fingerprint()!==stored){await finishIntent(intent.id);return '事务准备期间数据已变化，请重新操作。'}
   applyDomain(state,next)
   const flushed=cells.map(flushStoredState).every(Boolean)
   if(!flushed||JSON.stringify(readTransactionValues())!==JSON.stringify(rawAfter))return '桌面操作已修改内存，但部分数据写入失败。请使用桌面事务恢复或设置中的恢复点。'
   await finishIntent(intent.id)
   if(plan&&'complete' in plan)plan.complete()
-  else history.record(before,domain(state))
+  // Finishing the intent is asynchronous. Later edits must not join this undo step.
+  else history.record(before,next)
   return undefined
  }catch(error){return '桌面操作已停止：'+(error instanceof Error?error.message:'无法保存恢复点。')}
  finally{busy=false}

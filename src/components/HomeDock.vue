@@ -1,27 +1,51 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { X } from '@lucide/vue'
-import { desktopHabitIcon, launcherIcons } from './launcherIcons'
+import { BuiltinIcon, launcherLabel } from './launcherIcons'
 import { closeMenuOnFocusout, navigateMenu } from './menuNavigation'
 import type { LauncherItem } from '../types'
 import { launcherPanelRoutes, shortcutPanelRoutes } from '../plugins/routes'
-import type { PanelId } from '../plugins/ids'
-import { applyDockDrop, describeDockDrop, type DockDropHandler } from '../data/dockDrop'
+import type { DesktopWindow } from '../desktop/windowManager'
+import { useDockPreview } from '../shell/shellState'
+import { applyDockDrop, describeDockDrop, dockPointerTarget, slotBounds, hasDockDragData, readDockDragId, setDockDragData, type DockDropHandler } from '../data/dockDrop'
 
-const props = withDefaults(defineProps<{ items: LauncherItem[]; magnificationEnabled?: boolean; iconSize?: number; iconGap?: number; darkTheme?: boolean; autoHide?: boolean; runningPanels?: PanelId[]; desktop?: boolean; blocked?:boolean; dockDrop?: DockDropHandler }>(), {
+const props = withDefaults(defineProps<{ items: LauncherItem[]; launcherById?: ReadonlyMap<string, LauncherItem>; magnificationEnabled?: boolean; iconSize?: number; iconGap?: number; darkTheme?: boolean; autoHide?: boolean; windows?: DesktopWindow[]; launchpad?: boolean; blocked?:boolean; dockDrop?: DockDropHandler }>(), {
   magnificationEnabled: false,
   iconSize: 44,
   iconGap: 2,
   darkTheme: false,
 })
-const emit = defineEmits<{ open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
-function running(item:LauncherItem) {
- const panel=item.action?launcherPanelRoutes[item.action]:shortcutPanelRoutes[item.id]
- return !!panel&&props.runningPanels?.includes(panel)
+const emit = defineEmits<{ run: [id: string]; activate: [id: number]; open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
+type DockItem = LauncherItem & { system?: 'desktop:finder' | 'launchpad'; windowId?: number }
+const systemItems: DockItem[] = [
+  { id: 'finder', title: 'Finder', mark: '', color: '', system: 'desktop:finder' },
+  { id: 'launchpad', title: 'Launchpad', mark: '', color: '', system: 'launchpad' },
+]
+const panel = (item: LauncherItem) => item.action ? launcherPanelRoutes[item.action] : shortcutPanelRoutes[item.id]
+const applications = computed<DockItem[]>(() => {
+  const pinned = new Set(props.items.map(panel))
+  const running: DockItem[] = []
+  for (const w of props.windows ?? []) {
+    if (w.panelId ? pinned.has(w.panelId) : !w.minimized) continue
+    running.push({ id: String(w.id), windowId: w.id, title: w.title, mark: '', color: '', action: w.panelId, badge: w.panelId && props.launcherById?.get(w.panelId)?.badge })
+  }
+  return [...systemItems, ...props.items, ...running]
+})
+function running(item: DockItem) {
+  if (item.system === 'launchpad') return props.launchpad
+  return !!item.windowId || props.windows?.some(w => item.system ? !w.panelId : w.panelId && w.panelId === panel(item))
 }
+function openItem(item: DockItem, event?: MouseEvent) {
+  const finder = item.system === 'desktop:finder' && props.windows?.slice().reverse().find(w => !w.panelId)
+  if (finder) emit('activate', finder.id)
+  else if (item.system) emit('run', item.system)
+  else if (item.windowId) emit('activate', item.windowId)
+  else emit('open', item, event)
+}
+const pinnedItem = (item: DockItem) => !item.system && !item.windowId
 const dock = ref<HTMLElement>()
 const contextMenu = ref<HTMLElement>()
-const contextItem = ref<LauncherItem>()
+const contextItem = ref<DockItem>()
 const contextPosition = ref({ left: 0, top: 0 })
 let contextTrigger: HTMLElement | undefined
 
@@ -29,8 +53,7 @@ interface DockTouchGesture {
   pointerId: number
   startX: number
   startY: number
-  startScrollTop: number
-  home: HTMLElement | undefined
+  swipeUp?: boolean
   axis?: 'horizontal' | 'vertical'
   moved: boolean
 }
@@ -60,19 +83,12 @@ function advanceSpring(s: Spring, dt: number, rate: number, epsilon: number) {
 }
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const dragId = ref<string>()
-const dropTarget = ref<{ id: string; after: boolean }>()
+const dropTarget = useDockPreview()
 const moveAnnouncement = ref('')
 const failedIcons = ref<Record<string, string>>({})
 // FLIP: capture the visible pre-reorder position, then invert the keyed move.
 // Animate only the entry wrapper, not the magnified inner icon.
 const entries = () => Array.from(dock.value?.querySelectorAll<HTMLElement>('.home-dock-entry') ?? [])
-// Offset geometry is independent of FLIP transforms and drop markers.
-function slotBounds(el: HTMLElement) {
-  const parent = el.offsetParent
-  if (!el.offsetWidth || !(parent instanceof HTMLElement)) return el.getBoundingClientRect()
-  const left = parent.getBoundingClientRect().left + parent.clientLeft + el.offsetLeft - parent.scrollLeft
-  return { left, right: left + el.offsetWidth, width: el.offsetWidth }
-}
 const reorders = new Map<HTMLElement, Spring>()
 let reorderFrame = 0, reorderTime = 0
 function clearReorders() {
@@ -97,7 +113,7 @@ function paintReorder(now: number) {
   if (reorders.size) reorderFrame = requestAnimationFrame(paintReorder)
 }
 watch(() => [props.magnificationEnabled, props.iconSize, props.iconGap], clearDockMagnification)
-watch(() => props.items.map(item => item.id).join('|'), async (_, __, onCleanup) => {
+watch(() => applications.value.map(item => item.system ?? item.windowId ?? item.id).join('|'), async (_, __, onCleanup) => {
   const active = document.activeElement
   const focused = active instanceof HTMLElement && dock.value?.contains(active) ? active : undefined
   const before = new Map(entries().map(el => [el, { left: el.getBoundingClientRect().left, velocity: reorders.get(el)?.velocity ?? 0 }]))
@@ -107,11 +123,15 @@ watch(() => props.items.map(item => item.id).join('|'), async (_, __, onCleanup)
   onCleanup(() => { cancelled = true })
   await nextTick()
   if (cancelled) return
+  if (contextItem.value && !contextTrigger?.isConnected) closeContextMenu()
   if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true })
   if (reducedMotion()) return
   for (const el of entries()) {
     const old = before.get(el)
-    if (!old) continue
+    if (!old) {
+      el.querySelector('[data-dock-item-id]')?.animate?.([{ scale: '.72', opacity: 0, offset: 0 }], { duration: 190, easing: 'ease-out' })
+      continue
+    }
     const dx = old.left - slotBounds(el).left
     if (Math.abs(dx) < .05 && Math.abs(old.velocity) < .001) continue
     reorders.set(el, { position: dx, velocity: old.velocity, target: 0 })
@@ -125,40 +145,38 @@ watch(() => props.items.map(item => item.id).join('|'), async (_, __, onCleanup)
 function startDrag(event: DragEvent, id: string) {
   dragId.value = id
   clearDockMagnification()
-  if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id) }
+  if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; setDockDragData(event.dataTransfer, id) }
 }
-function previewDrop(event: DragEvent, id: string) {
-  if (!dragId.value) return
+function previewDrop(event: DragEvent) {
+  if (props.blocked || (!dragId.value && !hasDockDragData(event.dataTransfer))) return
   event.preventDefault()
-  if (dragId.value === id) { dropTarget.value = undefined; return }
-  const bounds = slotBounds(event.currentTarget as HTMLElement)
-  dropTarget.value = { id, after: event.clientX > bounds.left + bounds.width / 2 }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const target = dockPointerTarget(event.target as Element, event.clientX)
+  dropTarget.value = dragId.value && dragId.value === target?.id ? undefined : target
+}
+function insertion(item: DockItem, index: number) {
+  const target = dropTarget.value
+  if (!target) return
+  if (!target.id) return index === props.items.length + 1 && 'dock-drop-after'
+  if (pinnedItem(item) && target.id === item.id) return target.after ? 'dock-drop-after' : 'dock-drop-before'
 }
 function endDrag() { dragId.value = undefined; dropTarget.value = undefined }
 function completeDrop(sourceId: string, targetId?: string, after = false) {
-  const source = props.items.find(item => item.id === sourceId)
+  const source = props.launcherById?.get(sourceId) ?? props.items.find(item => item.id === sourceId)
+  if (props.blocked || (props.launcherById && !source)) return
   const result = props.dockDrop
     ? props.dockDrop(sourceId, targetId, after)
     : applyDockDrop(props.items.map(item => item.id), sourceId, targetId, after)
   if (!props.dockDrop && result.status !== 'capacity' && result.status !== 'unchanged') emit('reorder', sourceId, targetId, after)
   moveAnnouncement.value = describeDockDrop(source?.title ?? '入口', result)
 }
-function dropItem(event: DragEvent, targetId: string) {
-  if (!dragId.value) return
-  event.preventDefault()
-  const bounds = slotBounds(event.currentTarget as HTMLElement)
-  completeDrop(dragId.value, targetId, event.clientX > bounds.left + bounds.width / 2)
-  endDrag()
-}
-function previewBlankDrop(event: DragEvent) {
-  if (!dragId.value) return
-  event.preventDefault()
-  dropTarget.value = undefined
-}
-function dropBlank(event: DragEvent) {
-  if (!dragId.value) return
-  event.preventDefault()
-  completeDrop(dragId.value)
+function dropItem(event: DragEvent) {
+  const sourceId = dragId.value || readDockDragId(event.dataTransfer)
+  const target = dockPointerTarget(event.target as Element, event.clientX)
+  if (sourceId && target) {
+    event.preventDefault()
+    completeDrop(sourceId, target.id, target.after)
+  }
   endDrag()
 }
 
@@ -183,8 +201,6 @@ function startDockGesture(event: PointerEvent) {
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
-    startScrollTop: dock.value.closest<HTMLElement>('.home.home-scrollable')?.scrollTop ?? 0,
-    home: dock.value.closest<HTMLElement>('.home.home-scrollable') ?? undefined,
     moved: false,
   }
   window.addEventListener('pointermove', moveDockGesture, { passive: false })
@@ -203,11 +219,12 @@ function moveDockGesture(event: PointerEvent) {
   gesture.moved = true
   if (gesture.axis === 'horizontal') return
   event.preventDefault()
-  if (gesture.home) gesture.home.scrollTop = gesture.startScrollTop - deltaY
+  gesture.swipeUp = deltaY < -52 && Math.abs(deltaX) < -deltaY
 }
 
 function finishDockGesture(event: PointerEvent) {
   if (!gesture || event.pointerId !== gesture.pointerId) return
+  if (gesture.swipeUp) emit('run', 'launchpad')
   const moved = gesture.moved
   gesture = undefined
   cleanGestureListeners()
@@ -241,7 +258,7 @@ function preventGestureClick(event: MouseEvent) {
 }
 
 function updateDockMagnification(event: PointerEvent) {
-  if (event.pointerType === 'touch' || dragId.value || contextItem.value || !props.magnificationEnabled || !dock.value) return
+  if (event.pointerType === 'touch' || dragId.value || dropTarget.value || contextItem.value || !props.magnificationEnabled || !dock.value) return
   pointerX = event.clientX
   hovering = dirty = true
   queueMagnification()
@@ -263,13 +280,13 @@ function paintMagnification(now: number) {
       const size = first.width || 48
       const pitch = (last.left - first.left) / Math.max(1, slots.length - 1)
       const bounds = dock.value.getBoundingClientRect()
-      geometry = { slots, size, origin: first.left + size / 2, pitch, radius: Math.max(size, pitch) * 2.8, left: bounds.width ? Math.max(0, first.left - bounds.left) : size * slots.length, right: bounds.width ? Math.max(0, bounds.right - last.right) : size * slots.length }
+      geometry = { slots, size, origin: first.left + size / 2, pitch, radius: Math.max(size, pitch) * 3, left: bounds.width ? Math.max(0, first.left - bounds.left) : size * slots.length, right: bounds.width ? Math.max(0, bounds.right - last.right) : size * slots.length }
     }
     const { slots, origin, pitch, radius } = geometry
     slots.forEach((el, index) => {
       const p = Math.max(0, 1 - Math.abs(pointerX - origin - index * pitch) / radius)
       const state = springs.get(el) ?? { position: 1, velocity: 0, target: 1 }
-      state.target = hovering ? 1 + .65 * p * p * (3 - 2 * p) : 1
+      state.target = hovering && !reducedMotion() ? 1 + .65 * p * p * (3 - 2 * p) : 1
       springs.set(el, state)
     })
   }
@@ -334,26 +351,26 @@ function closeContextMenu(restoreFocus = false) {
 }
 
 function closeOnOutsideClick() { closeContextMenu() }
-watch(()=>props.blocked,value=>{if(value){closeContextMenu();clearDockMagnification();cleanGestureListeners();gesture=undefined;dragId.value=undefined;dropTarget.value=undefined;clearSuppressedClick();clearReorders()}})
+watch(()=>props.blocked,value=>{if(value){closeContextMenu();clearDockMagnification();cleanGestureListeners();gesture=undefined;endDrag();clearSuppressedClick();clearReorders()}})
 
-function showContextMenu(event: Event, item: LauncherItem, x: number, y: number) {
+function showContextMenu(event: Event, item: DockItem, x: number, y: number) {
   event.preventDefault()
-  if(props.blocked)return
+  if (props.blocked) return
   contextTrigger = event.currentTarget as HTMLElement
-  if(props.desktop)clearDockMagnification()
+  clearDockMagnification()
   const iconBounds = contextTrigger.querySelector('.home-dock-icon')?.getBoundingClientRect()
   const width = 176
-  const height = props.desktop ? 96 : 52
+  const height = pinnedItem(item) ? 90 : 52
   contextPosition.value = {
-    left: Math.max(8, Math.min(props.desktop && iconBounds ? iconBounds.left+iconBounds.width/2-width/2 : x, window.innerWidth - width - 8)),
-    top: Math.max(8, Math.min(props.desktop ? (iconBounds?.top??y)-height-24 : y, window.innerHeight - height - 8)),
+    left: Math.max(8, Math.min(iconBounds ? iconBounds.left+iconBounds.width/2-width/2 : x, window.innerWidth - width - 8)),
+    top: Math.max(8, Math.min((iconBounds?.top??y)-height-12, window.innerHeight - height - 8)),
   }
   contextItem.value = item
   void nextTick(() => contextMenu.value?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
 }
 
-function handleItemKeydown(event: KeyboardEvent, item: LauncherItem) {
-  if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+function handleItemKeydown(event: KeyboardEvent, item: DockItem) {
+  if (pinnedItem(item) && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault()
     event.stopPropagation()
     const after = event.key === 'ArrowRight'
@@ -369,7 +386,7 @@ function handleItemKeydown(event: KeyboardEvent, item: LauncherItem) {
 function openContextItem(){
  const item=contextItem.value
  closeContextMenu()
- if(item)emit('open',item)
+ if(item)openItem(item)
 }
 
 function removeContextItem() {
@@ -382,12 +399,15 @@ onMounted(() => {
   window.addEventListener('pointerdown', clearSuppressedClick, true)
   window.addEventListener('click', closeOnOutsideClick)
   window.addEventListener('resize', clearDockMagnification)
+  document.addEventListener('dragend', endDrag, true)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', clearSuppressedClick, true)
   window.removeEventListener('click', closeOnOutsideClick)
   window.removeEventListener('resize', clearDockMagnification)
+  document.removeEventListener('dragend', endDrag, true)
+  endDrag()
   cleanGestureListeners()
   clearSuppressedClick()
   clearDockMagnification()
@@ -396,30 +416,34 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav v-if="items.length" ref="dock" :inert="(props.blocked)||undefined" class="home-dock" :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': Boolean(dragId) }" :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }" aria-label="常驻 Dock" @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick">
+  <nav ref="dock" :inert="(props.blocked)||undefined" class="home-dock" :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide && !launchpad, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': dragId || dropTarget }" :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }" aria-label="常驻 Dock" @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick" @dragleave="!dock?.contains($event.relatedTarget as Node) && (dropTarget = undefined)" @dragover="previewDrop" @drop="dropItem">
     <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
-    <div class="home-dock-track" @scroll.passive="clearDockMagnification" @dragover.self="previewBlankDrop" @drop.self="dropBlank">
-      <div v-for="(item,index) in items" :key="item.id" class="home-dock-entry" :data-title="item.title" :class="{ 'dock-divider': props.desktop && index>0 && !item.action && !!items[index-1]?.action, 'dock-drag-source': dragId === item.id, 'dock-drop-before': dropTarget?.id === item.id && !dropTarget.after, 'dock-drop-after': dropTarget?.id === item.id && dropTarget.after }" @dragover="previewDrop($event, item.id)" @drop="dropItem($event, item.id)">
+    <div class="home-dock-track" @scroll.passive="clearDockMagnification">
+      <div v-for="(item,index) in applications" :key="item.system ? -index-1 : item.windowId ?? item.id" class="home-dock-entry" :data-title="item.title" :class="[insertion(item, index), { 'dock-divider': index === 2 || index === items.length + 2, 'dock-drag-source': dragId === item.id }]">
         <button
           type="button"
           class="home-dock-item"
-          :data-dock-item-id="item.id"
-          :aria-label="`打开${item.title}`"
+          :data-dock-item-id="pinnedItem(item) ? item.id : undefined"
+          :data-system="item.system"
+          :data-window="item.windowId"
+          :data-panel="panel(item)"
+          :aria-pressed="item.system === 'launchpad' ? launchpad : undefined"
+          :aria-label="item.system ? item.title : (item.windowId ? '显示' : '打开') + launcherLabel(item)"
           :data-running="running(item) || undefined"
-          draggable="true"
-          @dragstart="startDrag($event, item.id)"
+          :draggable="pinnedItem(item)"
+          @dragstart="pinnedItem(item) && startDrag($event, item.id)"
           @dragend="endDrag"
-          aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
-          @click="emit('open', item, $event)"
-          @auxclick.middle.prevent="emit('open', item, $event)"
+          :aria-keyshortcuts="pinnedItem(item) ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined"
+          @click="openItem(item, $event)"
+          @auxclick.middle.prevent="openItem(item, $event)"
           @contextmenu="showContextMenu($event, item, $event.clientX, $event.clientY)"
           @keydown="handleItemKeydown($event, item)"
         >
-          <span class="home-dock-icon" :class="{ builtin: item.action }" :data-action="item.action" :style="{ backgroundColor: item.action ? undefined : item.color, '--dock-glow-color': item.color }">
-            <span v-if="props.desktop && item.folder" class="mac-folder-icon" aria-hidden="true"/>
-            <component v-else-if="item.action && launcherIcons[item.action]" :is="props.desktop&&item.action==='habits'?desktopHabitIcon:launcherIcons[item.action]" :size="24" :stroke-width="1.8" />
+          <span class="home-dock-icon" :class="{ builtin: item.action }" :data-action="item.action" :style="{ backgroundColor: item.action ? undefined : item.color }">
+            <span v-if="item.folder || (item.windowId && !item.action)" class="mac-folder-icon" aria-hidden="true"/>
+            <BuiltinIcon v-else-if="item.action" :item="item" :size="24" />
             <img v-else-if="item.icon && failedIcons[item.id] !== item.icon" :src="item.icon" decoding="async" alt="" draggable="false" @error="failedIcons[item.id] = item.icon!" />
-            <span v-else>{{ item.mark }}</span>
+            <span v-else-if="!item.system">{{ item.mark }}</span>
           </span>
           <span v-if="running(item)" class="dock-running-dot" aria-hidden="true"/>
         </button>
@@ -427,7 +451,7 @@ onBeforeUnmount(() => {
     </div>
   </nav>
   <Teleport to="body">
-    <div v-if="contextItem" class="dock-context-theme" :class="{ 'theme-dark': props.darkTheme, 'mac-dock-context':props.desktop }">
+    <div v-if="contextItem" class="dock-context-theme mac-dock-context" :class="{ 'theme-dark': props.darkTheme }">
       <div
         ref="contextMenu"
         class="shortcut-context-menu dock-context-menu"
@@ -439,8 +463,8 @@ onBeforeUnmount(() => {
         @focusout="closeMenuOnFocusout($event, closeContextMenu)"
         @keydown.esc.stop.prevent="closeContextMenu(true)"
       >
-        <button v-if="props.desktop" type="button" role="menuitem" @click="openContextItem">{{running(contextItem)?'显示窗口':'打开'}}</button>
-        <button type="button" role="menuitem" class="danger" :aria-label="`从 Dock 移除${contextItem.title}`" @click="removeContextItem"><X :size="14" /> 从 Dock 移除</button>
+        <button type="button" role="menuitem" @click="openContextItem">{{contextItem.system === 'launchpad' && launchpad ? '显示桌面' : running(contextItem) ? '显示窗口' : '打开'}}</button>
+        <button v-if="pinnedItem(contextItem)" type="button" role="menuitem" class="danger" :aria-label="`从 Dock 移除${contextItem.title}`" @click="removeContextItem"><X :size="14" /> 从 Dock 移除</button>
       </div>
     </div>
   </Teleport>

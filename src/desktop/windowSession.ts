@@ -2,7 +2,7 @@ import {availablePanelIds,type PanelId} from '../plugins/ids'
 import type {HomeWorkspace} from '../data/homeWorkspaces'
 import {emptyWindows,maxWindows,type WindowState,type DesktopWindow} from './windowManager'
 const key='inftab.window-session.v1'
-const allowedPanels=new Set<string>(availablePanelIds.filter(id=>!['settings','bookmarks','history'].includes(id)))
+const allowedPanels=new Set<string>(availablePanelIds)
 const validId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=128
 export function sanitizeWindowSession(raw:unknown,workspaces:HomeWorkspace[],folderIds:readonly string[]):WindowState{
  const result=emptyWindows()

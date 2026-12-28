@@ -6,6 +6,7 @@ import { defaultFocusTimerState } from '../data/focusTimerState'
 import * as backupParsing from '../data/backup'
 import * as imageProcessing from '../data/images'
 import SettingsPanel from './SettingsPanel.vue'
+import BackupDialog from './BackupDialog.vue'
 
 let wrapper: VueWrapper | undefined
 
@@ -36,6 +37,32 @@ describe('SettingsPanel theme preference', () => {
     await wrapper.get('select[aria-label=\"颜色主题\"]').setValue('dark')
 
     expect(wrapper.emitted('update')?.at(-1)?.[0]).toEqual({ themeMode: 'dark' })
+  })
+
+  it('uses the same preference for appearance previews and the compact selector', async () => {
+    wrapper = mount(SettingsPanel, { props: { preferences: { ...defaultPreferences, themeMode: 'system' } } })
+    expect(wrapper.get<HTMLInputElement>('.appearance-picker input:checked').element.value).toBe('system')
+    await wrapper.get('.appearance-picker input[value=dark]').setValue(true)
+    expect(wrapper.emitted('update')).toEqual([[{ themeMode: 'dark' }]])
+    await wrapper.setProps({ preferences: { ...defaultPreferences, themeMode: 'dark' } })
+    expect(wrapper.get<HTMLSelectElement>('.compact-appearance select').element.value).toBe('dark')
+  })
+
+  it('switches individual panes without discarding drafts or exposing inactive controls', async () => {
+    wrapper = mount(SettingsPanel, { attachTo: document.body, props: { preferences: { ...defaultPreferences } } })
+    const search = wrapper.get('[data-section="search"]')
+    const input = wrapper.get<HTMLInputElement>('.custom-engine-form input')
+    expect(wrapper.get('[data-group="appearance"]').isVisible()).toBe(true)
+    expect(input.isVisible()).toBe(false)
+    await search.trigger('click')
+    expect(search.attributes('aria-current')).toBe('true')
+    await input.setValue('Draft')
+    await wrapper.get('[data-section="data"]').trigger('click')
+    expect(input.isVisible()).toBe(false)
+    expect(wrapper.get('.import-backup-button').isVisible()).toBe(true)
+    await search.trigger('click')
+    expect(input.isVisible()).toBe(true)
+    expect(input.element.value).toBe('Draft')
   })
 })
 
@@ -97,6 +124,9 @@ describe('SettingsPanel home dock', () => {
     wrapper = mount(SettingsPanel, {
       props: { preferences: { ...defaultPreferences, dockItemIds: ['calendar'] } },
     })
+    const settings = wrapper.findAll('label.toggle-row').find((row) => row.text().includes('固定设置到 Dock'))!
+    await settings.get('input').setValue(true)
+    expect(wrapper.emitted('update')?.at(-1)?.[0]).toEqual({ dockItemIds: ['calendar', 'settings'] })
     const weatherLabel = wrapper.findAll('label.toggle-row').find((row) => row.text().includes('固定天气到 Dock'))!
     await weatherLabel.get('input').setValue(true)
     expect(wrapper.emitted('update')?.at(-1)?.[0]).toEqual({ dockItemIds: ['calendar', 'weather'] })
@@ -288,7 +318,7 @@ describe('SettingsPanel backup preview', () => {
     expect(wrapper.get('[role="alert"]').text()).toBe('备份文件不能超过 10 MB。')
     expect(text).not.toHaveBeenCalled()
     expect(parseBackup).not.toHaveBeenCalled()
-    expect(wrapper.find('[role="dialog"][aria-labelledby="backup-title"]').exists()).toBe(false)
+    expect(wrapper.emitted('previewBackup')).toBeUndefined()
   })
 
   it('shows the complete backup scope and previews habits and workspaces', async () => {
@@ -324,9 +354,14 @@ describe('SettingsPanel backup preview', () => {
     await input.trigger('change')
     await flushPromises()
 
-    expect(wrapper.get('[role="dialog"][aria-labelledby="backup-title"]').text()).toContain('2 个主页工作区')
-    expect(wrapper.get('[role="dialog"][aria-labelledby="backup-title"]').text()).toContain('1 个习惯')
-    expect(wrapper.get('[role="dialog"][aria-labelledby="backup-title"]').text()).toContain('包含专注计时状态')
+    const [[parsed]] = wrapper.emitted<[backupParsing.WorkspaceBackup]>('previewBackup')!
+    const dialog = mount(BackupDialog, { props: { backup: parsed } })
+    const preview = dialog.get('[role="dialog"][aria-labelledby="backup-title"]')
+    expect(preview.text()).toContain('2 个主页工作区')
+    expect(preview.text()).toContain('1 个习惯')
+    expect(preview.text()).toContain('包含专注计时状态')
+    expect(preview.text()).toContain(new Date(backup.exportedAt).toLocaleString())
+    dialog.unmount()
   })
 
   it('shows unknown instead of an invalid date for malformed backup timestamps', async () => {
@@ -355,7 +390,10 @@ describe('SettingsPanel backup preview', () => {
     await input.trigger('change')
     await flushPromises()
 
-    expect(wrapper.get('.backup-preview').text()).toBe('备份时间：未知')
+    const [[parsed]] = wrapper.emitted<[backupParsing.WorkspaceBackup]>('previewBackup')!
+    const dialog = mount(BackupDialog, { props: { backup: parsed } })
+    expect(dialog.get('.backup-preview').text()).toBe('备份时间：未知')
+    dialog.unmount()
   })
 
   it('keeps the latest selected backup when an earlier file read finishes later', async () => {
@@ -391,13 +429,13 @@ describe('SettingsPanel backup preview', () => {
     Object.defineProperty(input.element, 'files', { configurable: true, value: [latestFile] })
     await input.trigger('change')
     await flushPromises()
-    expect(wrapper.get('.backup-preview').text()).toBe(`备份时间：${new Date(latestExportedAt).toLocaleString()}`)
+    expect(wrapper.emitted('previewBackup')).toEqual([[expect.objectContaining({ exportedAt: latestExportedAt })]])
     expect(parseBackup).toHaveBeenCalledOnce()
 
     resolveFirst(backup('2020-01-01T00:00:00.000Z'))
     await flushPromises()
 
-    expect(wrapper.get('.backup-preview').text()).toBe(`备份时间：${new Date(latestExportedAt).toLocaleString()}`)
+    expect(wrapper.emitted('previewBackup')).toEqual([[expect.objectContaining({ exportedAt: latestExportedAt })]])
     expect(parseBackup).toHaveBeenCalledOnce()
   })
 })

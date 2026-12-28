@@ -23,7 +23,7 @@ export const defaultPreferences: Preferences = {
   mode: 'html',
   visibleSearchModes: [],
   showSearchBar: false,
-  showClock: false,
+  showClock: true,
   wallpaper: `${base}wallpapers/forest.webp`,
   customWallpaper: '',
   wallpaperRotation: 'off',

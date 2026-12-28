@@ -1,3 +1,4 @@
+import { openLaunchpad, openSystemSettings } from './shell'
 import { expect, test, type Page } from '@playwright/test'
 
 const pageErrorsByPage = new WeakMap<Page, string[]>()
@@ -114,8 +115,9 @@ test('stable browsers keep long search engine menus visible and scrollable', asy
 })
 
 test('stable browsers show focus and readable colors on native settings selects', async ({ page }) => {
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await page.setViewportSize({ width:390, height:844 })
+  await openSystemSettings(page)
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const theme = settings.getByRole('combobox', { name: '颜色主题' })
 
   await theme.focus()
@@ -130,8 +132,8 @@ test('stable browsers show focus and readable colors on native settings selects'
 
 test('stable browsers apply widget presets cleanly at narrow widths', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const presets = settings.locator('.home-widget-presets')
   await expect(presets).toBeVisible()
   const buttonBounds = await presets.getByRole('button').evaluateAll((buttons) => buttons.map((button) => {
@@ -148,7 +150,7 @@ test('stable browsers apply widget presets cleanly at narrow widths', async ({ p
 
 test('stable browsers persist a new shortcut after reload at a narrow viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: /添加快捷入口/ }).click()
   const dialog = page.locator('.shortcut-dialog')
   await dialog.getByPlaceholder('例如：GitHub').fill('Stable Browser')
@@ -158,7 +160,7 @@ test('stable browsers persist a new shortcut after reload at a narrow viewport',
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Infinity 新标签页' })).toBeVisible()
   await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Stable Browser')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Stable Browser')
   await expect(page.getByRole('option', { name: /Stable Browser/ })).toBeVisible()
 })
 
@@ -177,8 +179,8 @@ test('stable browsers reject malformed backups before preview or import', async 
     weatherCity: '上海',
   }
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'data')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settings.locator('input[accept="application/json,.json"]').setInputFiles({
     name: 'malformed-workspace.json',
     mimeType: 'application/json',
@@ -208,8 +210,8 @@ test('stable browsers restore and reload a confirmed valid backup', async ({ pag
     activeHomeWorkspaceId: 'default',
   }
 
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'data')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   const shortcutsBeforeImport = await page.evaluate(() => localStorage.getItem('inftab.shortcuts.v1'))
   await settings.locator('input[accept="application/json,.json"]').setInputFiles({
     name: 'valid-workspace.json',
@@ -226,7 +228,7 @@ test('stable browsers restore and reload a confirmed valid backup', async ({ pag
 
   await page.reload()
   await page.keyboard.press('Control+f')
-  await page.getByRole('searchbox', { name: '搜索快捷入口名称或网址' }).fill('Stable Restored')
+  await page.getByRole('combobox', { name: '搜索快捷入口名称或网址' }).fill('Stable Restored')
   await expect(page.getByRole('option', { name: /Stable Restored/ })).toBeVisible()
 })
 
@@ -234,15 +236,16 @@ test('stable browsers open every shortcut in a folder from one click', async ({ 
   await page.context().route(/^https:\/\/www\.(?:jd|tmall)\.com\//, (route) => route.fulfill({
     contentType: 'text/html', body: '<title>Folder shortcut test</title>',
   }))
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
+  await openSystemSettings(page, 'home')
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const editor = page.getByRole('dialog', { name: '新建文件夹' })
   await editor.getByLabel('文件夹名称').fill('批量打开')
   await editor.getByRole('checkbox', { name: /京东商城/ }).check()
   await editor.getByRole('checkbox', { name: /天猫精选/ }).check()
   await editor.getByRole('button', { name: '保存文件夹' }).click()
-  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '关闭' }).click()
+  await page.getByRole('dialog', { name: '系统设置', exact: true }).getByRole('button', { name: '关闭' }).click()
   await page.getByRole('button', { name: '第2页', exact: true }).click()
+  await openLaunchpad(page)
   await page.getByRole('button', { name: '打开批量打开' }).click()
   const folder = page.getByRole('dialog', { name: '批量打开' })
   const openedPages: Page[] = []
@@ -263,8 +266,8 @@ test('stable browsers load the enabled news widget with its source labels', asyn
       ? JSON.stringify([9201])
       : JSON.stringify({ id: 9201, type: 'story', title: 'Stable browser news story', url: 'https://stable-source.example/news', score: 11, descendants: 2 }),
   }))
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const settings = page.getByRole('dialog', { name: '设置' })
+  await openSystemSettings(page, 'components')
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
   await settings.getByLabel('显示热门资讯小组件').check()
   await settings.getByRole('button', { name: '关闭' }).click()
 

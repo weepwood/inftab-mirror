@@ -235,10 +235,11 @@ describe('local state sanitization', () => {
     expect(defaultPreferences.visibleSearchModes).toEqual([])
   })
 
-  it('defaults the optional clock setting off and keeps explicit preferences', () => {
+  it('shows the clock by default and keeps explicit preferences', () => {
     const preferences = sanitizePreferences({ showSearchBar: false })
 
-    expect(preferences.showClock).toBe(false)
+    expect(preferences.showClock).toBe(true)
+    expect(sanitizePreferences({ showClock: false }).showClock).toBe(false)
     expect(sanitizePreferences({ showClock: true }).showClock).toBe(true)
     expect(sanitizePreferences({ dockAutoHide: true }).dockAutoHide).toBe(true)
     expect(sanitizePreferences({ dockAutoHide: 'true' }).dockAutoHide).toBe(false)

@@ -135,13 +135,13 @@ describe('workspace backups', () => {
       folders: [{ id: 'folder-work', title: 'Work', shortcutIds: ['custom'], color: '#abc', mark: 'W' }],
     }))
     expect(parsed.homeWorkspaces).toHaveLength(1)
-    expect(parsed.homeWorkspaces?.[0]?.itemIds).toEqual(expect.arrayContaining(['weather', 'custom', 'folder-work']))
+    expect(parsed.homeWorkspaces?.[0]?.itemIds).toEqual(expect.arrayContaining(['weather', 'settings', 'bookmarks', 'history', 'custom', 'folder-work']))
     expect(parsed.activeHomeWorkspaceId).toBe(parsed.homeWorkspaces?.[0]?.id)
   })
 
   it('filters unknown workspace entries while preserving valid workspace metadata', () => {
     const parsed = parseWorkspaceBackup(backup({
-      launcherOrder: ['weather', 'custom', 'folder-work'],
+      launcherOrder: ['weather', 'settings', 'bookmarks', 'history', 'custom', 'folder-work'],
       folders: [{ id: 'folder-work', title: 'Work', shortcutIds: ['custom'], color: '#abc', mark: 'W' }],
       homeWorkspaces: [
         { id: 'default', name: '主页', itemIds: ['custom', 'folder-work', 'missing'] },
@@ -302,7 +302,8 @@ describe('workspace backups', () => {
   it('keeps older backups compatible with the new clock preference', () => {
     const preferences = { ...defaultPreferences, showClock: undefined, themeMode: undefined, dockItemIds: undefined, homeWidgetIds: undefined }
 
-    expect(parseWorkspaceBackup(backup({ preferences })).preferences.showClock).toBe(false)
+    expect(parseWorkspaceBackup(backup({ preferences })).preferences.showClock).toBe(true)
+    expect(parseWorkspaceBackup(backup({ preferences: { ...preferences, showClock: false } })).preferences.showClock).toBe(false)
     expect(parseWorkspaceBackup(backup({ preferences: { ...preferences, showClock: true, dockAutoHide: true } })).preferences.dockAutoHide).toBe(true)
     expect(parseWorkspaceBackup(backup({ preferences })).preferences.themeMode).toBe('light')
     expect(parseWorkspaceBackup(backup({ preferences })).preferences.dockItemIds).toEqual([])
@@ -323,9 +324,9 @@ describe('workspace backups', () => {
 
   it('backs up built-in, custom, and folder Dock items while rejecting stale ids', () => {
     expect(parseWorkspaceBackup(backup({
-      preferences: { ...defaultPreferences, dockItemIds: ['weather', 'custom', 'folder-work'] },
+      preferences: { ...defaultPreferences, dockItemIds: ['weather', 'settings', 'bookmarks', 'history', 'custom', 'folder-work'] },
       folders: [{ id: 'folder-work', title: 'Work', shortcutIds: ['custom'], color: '#369', mark: 'W' }],
-    })).preferences.dockItemIds).toEqual(['weather', 'custom', 'folder-work'])
+    })).preferences.dockItemIds).toEqual(['weather', 'settings', 'bookmarks', 'history', 'custom', 'folder-work'])
     expect(() => parseWorkspaceBackup(backup({
       preferences: { ...defaultPreferences, dockItemIds: ['custom-shortcut'] },
     }))).toThrow(/Dock 入口/)

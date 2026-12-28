@@ -1,3 +1,4 @@
+import { openLaunchpad } from './shell'
 import { test, expect } from '@playwright/test'
 
 // Opt-in: no extra minutes in ordinary PR/full release test invocations.
@@ -9,6 +10,7 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 2, rows: 1, pageTransitionEffect: 'slide', dockItemIds: ['weather','notes','calendar'], dockMagnification: true })))
   await page.goto('/')
+  await openLaunchpad(page)
   const grid = page.locator('.shortcut-grid-viewport'), dock = page.locator('.home-dock')
   await expect(grid).toBeVisible()
   await expect(dock).toBeVisible()
@@ -19,18 +21,24 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
   })
   const pulse = () => grid.evaluate(async el => {
     const frames: number[] = [], tasks: number[] = []
+    let peakPages = 0, turns = 0
+    let lastPage = el.querySelector('.shortcut-page[aria-hidden="false"]')?.getAttribute('data-page-index')
     const observer = PerformanceObserver.supportedEntryTypes.includes('longtask') ? new PerformanceObserver(list => tasks.push(...list.getEntries().map(e => e.duration))) : undefined
     observer?.observe({ type: 'longtask' })
     let previous = performance.now()
     // Pure input loop: no layout reads until the settled checkpoint.
     for (let i = 0; i < 120; i++) await new Promise<void>(resolve => requestAnimationFrame(now => {
       frames.push(now - previous); previous = now
+      peakPages = Math.max(peakPages, el.querySelectorAll('.shortcut-page').length)
+      const active = el.querySelector('.shortcut-page[aria-hidden="false"]')?.getAttribute('data-page-index')
+      if (active && active !== lastPage) turns++
+      lastPage = active
       el.dispatchEvent(new WheelEvent('wheel', { deltaX: i % 8 < 4 ? 100 : -100, bubbles: true, cancelable: true }))
       resolve()
     }))
     tasks.push(...(observer?.takeRecords().map(e => e.duration) ?? [])); observer?.disconnect()
     const sorted = [...frames].sort((a,b) => a-b)
-    return { frames: frames.length, p95: sorted[Math.floor((sorted.length-1)*.95)], max: sorted.at(-1), slow: frames.filter(ms => ms > 25).length, tasks }
+    return { peakPages, turns, frames: frames.length, p95: sorted[Math.floor((sorted.length-1)*.95)], max: sorted.at(-1), slow: frames.filter(ms => ms > 25).length, tasks }
   })
   async function checkpoint() {
     await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toHaveCount(1)
@@ -58,7 +66,9 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
       await page.keyboard.press('Shift+ArrowLeft')
       await expect(item).toBeFocused()
       const idle = await checkpoint()
-      expect(idle.slots).toBeLessThanOrEqual(4)
+      expect(input.turns).toBeGreaterThan(0)
+      expect(input.peakPages).toBeLessThanOrEqual(3)
+      expect(idle.slots).toBeLessThanOrEqual(3)
       samples.push({ elapsedMs: Date.now() - start, input, ...idle })
     }
     const after = await cdp.send('Performance.getMetrics')

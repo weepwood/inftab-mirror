@@ -36,6 +36,7 @@
 | --- | --- |
 | `src/main.ts`、`src/App.vue` | 启动、经典首页组合、模式切换、浮层和业务协调 |
 | `src/composables/` | 本地工作台、存储并发、首页布局与导航、拖动、粒子和可选浏览器资源 |
+| `src/composables/useShortcutPager.ts` | 首页三页窗口、触控预览、动画中断和翻页焦点恢复 |
 | `src/composables/useStoredState.ts` | localStorage 读写、180 ms 防抖、跨标签事件、冲突保护和 flush |
 | `src/composables/concurrentState.ts` | 普通记录、字符串数组和有 ID 记录的并发合并 |
 | `src/data/` | 领域类型、默认值、清理与校验、备份、恢复历史、搜索、权限和 URL |
@@ -114,16 +115,15 @@
 | 分组 | gzip 预算 |
 | --- | ---: |
 | initial JavaScript | 60.5 KiB |
-| non-Swiper JavaScript | 200 KiB |
-| 独立 Swiper vendor | 30 KiB |
+| 全部 JavaScript（含 initial） | 200 KiB |
 | CSS | 64 KiB |
 | 总产物 | 4096 KiB |
 
 - PWA 网站额外预算由 `scripts/check-pwa-build.mjs` 执行，bootstrap 512 B、网站新增 JavaScript 16 KiB、完整网站 4 MiB。
 - `npm run report:startup` 使用与门禁一致的匹配规则输出逐文件和分组余量。
-- 当前基线余量很小，尤其是 initial 和 non-Swiper 分组。
+- 当前基线余量很小，尤其是 initial 和全部 JavaScript 分组。
 - 修改后必须重新构建并查看实际字节，不提高预算。
-- 不把新脚本排除在统计外，也不把历史的全部 JS 口径写入当前规范。
+- 全部核心 JS 逐文件 gzip 后求和，不排除新脚本，也不为第三方分包追加额度。
 - 报告中的余量使用实际字节，不能用取整后的 KiB 替代门禁结果。
 
 ## 7. 验证入口与七个工作流

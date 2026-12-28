@@ -5,6 +5,12 @@ import { sanitizeStoredValue } from '../data/sanitize'
 export const storageWriteErrorEvent = 'inftab:storage-write-error'
 export const storageWriteSuccessEvent = 'inftab:storage-write-success'
 const flushers = new WeakMap<object, () => boolean>()
+// Guard multi-key operations against writes whose storage event has not arrived yet.
+// Compare the accepted bytes, since normalizing a v1 record can change its JSON.
+const baselines = new WeakMap<object, string | null>()
+export function matchesStoredBaseline(cell: object, raw: string | null) {
+  return baselines.get(cell) === raw
+}
 const discarders = new WeakMap<object, () => void>()
 /** Only used after explicit recovery has replaced the persisted value, before reload. */
 export function discardStoredWrite(ref:object){discarders.get(ref)?.()}
@@ -78,6 +84,7 @@ export function useStoredState<T>(
   options.onInitialRead?.(initialReadStatus)
 
   const value = ref(initial) as Ref<T>
+  if (initialReadStatus === 'valid' || initialReadStatus === 'missing') baselines.set(value, saved)
   const targetWindow = typeof window === 'undefined' ? undefined : window
   const targetDocument = targetWindow?.document
   const parseExternalValue = (serialized: string) => {
@@ -113,7 +120,9 @@ export function useStoredState<T>(
       return
     }
     try {
-      adapter.write(key, JSON.stringify(next))
+      const raw = JSON.stringify(next)
+      adapter.write(key, raw)
+      baselines.set(value, raw)
       needsWrite = false
       conflictRecoveryPending = false
       hasConcurrentConflict = false
@@ -269,6 +278,7 @@ export function useStoredState<T>(
     needsWrite = false
     ignoreNextPersistence = true
     try {
+      baselines.set(value, event.key === null ? null : event.newValue)
       value.value = nextValue
     } finally {
       ignoreNextPersistence = false
@@ -308,6 +318,7 @@ export function useStoredState<T>(
   targetDocument?.addEventListener('visibilitychange', handleVisibilityChange)
   if (targetWindow && getCurrentScope()) onScopeDispose(() => {
     isDisposed = true
+    baselines.delete(value)
     flushers.delete(value)
     discarders.delete(value)
     targetWindow.removeEventListener('storage', queueStorageEvent)

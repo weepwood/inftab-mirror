@@ -30,6 +30,25 @@ afterEach(() => {
 })
 
 describe('ShortcutGrid page cycling', () => {
+  it.each(['particles', 'slide', 'trails'] as const)('offers creation only for a completely empty %s grid', async (transitionEffect) => {
+    installAnimationEnvironment()
+    const wrapper = mount(ShortcutGrid, {
+      props: { items: [], columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 0, transitionDirection: 1, transitionEffect, transitionDuration: 0 },
+    })
+    const create = wrapper.get('.launcher-empty')
+    expect(create.text()).toContain('添加快捷入口')
+    expect(create.attributes('tabindex')).toBe('-1')
+    await create.trigger('click')
+    expect(wrapper.emitted('create')).toEqual([[]])
+
+    await wrapper.setProps({ items: launcherItems.filter(item => item.id === 'settings') })
+    expect(wrapper.find('.shortcut-open').exists()).toBe(true)
+    expect(wrapper.find('.launcher-empty').exists()).toBe(false)
+    await wrapper.setProps({ items: [] })
+    expect(wrapper.findAll('.launcher-empty')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('reserves the fullest page row count even when particle mode renders only one last-page item', async () => {
     installAnimationEnvironment()
     const manyItems = Array.from({ length: 7 }, (_, index) => ({ ...items[index % items.length]!, id: `row-${index}` }))
@@ -37,11 +56,11 @@ describe('ShortcutGrid page cycling', () => {
       props: { items: manyItems, columns: 2, rows: 3, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 1, transitionDirection: 1, transitionEffect: 'particles', transitionDuration: 0 },
     })
     expect(wrapper.findAll('.shortcut-cell')).toHaveLength(1)
-    expect(wrapper.get('.shortcut-page').attributes('style')).toContain('--grid-rows: 3')
+    expect(wrapper.get('.shortcut-grid-viewport').attributes('style')).toContain('--grid-rows: 3')
     await wrapper.setProps({ showNames: false, currentPage: 0 })
-    expect(wrapper.get('.shortcut-page').attributes('style')).toContain('--grid-rows: 3')
+    expect(wrapper.get('.shortcut-grid-viewport').attributes('style')).toContain('--grid-rows: 3')
     await wrapper.setProps({ items: manyItems.slice(0, 3) })
-    expect(wrapper.get('.shortcut-page').attributes('style')).toContain('--grid-rows: 2')
+    expect(wrapper.get('.shortcut-grid-viewport').attributes('style')).toContain('--grid-rows: 2')
     wrapper.unmount()
   })
 
@@ -110,7 +129,7 @@ describe('ShortcutGrid page cycling', () => {
     wrapper.unmount()
   })
 
-  it('keeps playing configured page effects with reduced motion, capping the duration', async () => {
+  it.each(['particles', 'slide', 'trails'] as const)('switches %s immediately with reduced motion', async (transitionEffect) => {
     installAnimationEnvironment()
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: () => {}, removeEventListener: () => {} }))
     const wrapper = mount(ShortcutGrid, {
@@ -123,19 +142,39 @@ describe('ShortcutGrid page cycling', () => {
         showNames: true,
         currentPage: 0,
         transitionDirection: 1,
-        transitionEffect: 'particles',
+        transitionEffect,
         transitionDuration: 1800,
       },
     })
 
     await wrapper.setProps({ currentPage: 1 })
 
-    // The chosen effect still runs under reduced motion instead of being skipped.
-    expect(wrapper.find('.particles-out').exists()).toBe(true)
-    expect(wrapper.find('.particles-in').exists()).toBe(true)
-    expect(wrapper.get('.shortcut-pages').attributes('style')).toContain('transform: none')
-    // Long durations are capped so the motion stays gentle.
-    expect(wrapper.get('.particles-out').attributes('style')).toContain('1200ms')
+    expect(wrapper.find('.particles-out, .particles-in, .trails-out').exists()).toBe(false)
+    expect(document.getElementById('shortcut-particle-canvas')).toBeNull()
+    expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
+    wrapper.unmount()
+  })
+
+  it.each(['particles', 'trails'] as const)('keeps long %s durations without reduced motion', async (transitionEffect) => {
+    installAnimationEnvironment()
+    const wrapper = mount(ShortcutGrid, {
+      props: {
+        items: Array.from({ length: 8 }, (_, index) => ({ ...items[index % items.length]!, id: `long-${index}` })),
+        columns: 2,
+        rows: 1,
+        iconSize: 64,
+        iconRadius: 24,
+        showNames: true,
+        currentPage: 0,
+        transitionDirection: 1,
+        transitionEffect,
+        transitionDuration: 1800,
+      },
+    })
+
+    await wrapper.setProps({ currentPage: 1 })
+
+    expect(wrapper.get('.shortcut-grid-viewport').attributes('style')).toContain('--outgoing-duration: 1800ms')
     wrapper.unmount()
   })
 
@@ -197,7 +236,7 @@ describe('ShortcutGrid page cycling', () => {
     wrapper.unmount()
   })
 
-  it('keeps duplicated cycle pages inert for assistive technology', () => {
+  it('keeps only one interactive copy of each page in a two-page loop', () => {
     installAnimationEnvironment()
     const wrapper = mount(ShortcutGrid, {
       props: {
@@ -218,13 +257,15 @@ describe('ShortcutGrid page cycling', () => {
     const inactive = wrapper.findAll('.shortcut-page[aria-hidden="true"]')
     expect(active).toHaveLength(1)
     expect(active[0]?.attributes('data-page-index')).toBe('1')
-    expect(inactive.length).toBeGreaterThan(0)
+    expect(inactive).toHaveLength(1)
+    expect(inactive[0]!.attributes('inert')).toBeDefined()
+    expect(active[0]!.attributes('inert')).toBeUndefined()
     wrapper.unmount()
   })
 
   it('mounts shortcut cells only for the active slide and its neighbors', () => {
     installAnimationEnvironment()
-    const manyItems = Array.from({ length: 100 }, (_, index) => ({ ...items[index % items.length], id: 'entry-' + index }))
+    const manyItems = Array.from({ length: 500 }, (_, index) => ({ ...items[index % items.length], id: 'entry-' + index }))
     const wrapper = mount(ShortcutGrid, {
       props: {
         items: manyItems,
@@ -240,8 +281,8 @@ describe('ShortcutGrid page cycling', () => {
       },
     })
 
-    expect(wrapper.findAll('.shortcut-page').length).toBeLessThanOrEqual(4)
-    expect(wrapper.findAll('.shortcut-cell').length).toBeLessThanOrEqual(8)
+    expect(wrapper.findAll('.shortcut-page').map(page => page.attributes('data-page-index')).sort()).toEqual(['10', '11', '9'])
+    expect(wrapper.findAll('.shortcut-cell')).toHaveLength(6)
     wrapper.unmount()
   })
 
@@ -267,15 +308,16 @@ describe('ShortcutGrid page cycling', () => {
     wrapper.unmount()
   })
 
-  it('destroys the Swiper instance when the grid unmounts', async () => {
+  it('releases the navigation lock and timeout if unmounted during a turn', async () => {
+    vi.useFakeTimers()
     installAnimationEnvironment()
-    const wrapper = mount(ShortcutGrid, { props: { items, columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 0, transitionDirection: 1, transitionEffect: 'slide', transitionDuration: 300 } })
-    const el = wrapper.get('.launcher-swiper').element as HTMLElement & { swiper?: import('swiper').Swiper }
-    const instance = el.swiper!
-    expect(instance).toBeDefined()
+    const busy = vi.fn()
+    const wrapper = mount(ShortcutGrid, { props: { items, columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 0, transitionDirection: 1, transitionEffect: 'slide', transitionDuration: 300, onAnimationState: busy } })
     await wrapper.setProps({ currentPage: 1 })
+    expect(busy).toHaveBeenLastCalledWith(true)
     wrapper.unmount()
-    expect(instance.destroyed).toBe(true)
+    expect(busy).toHaveBeenLastCalledWith(false)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('cancels a running particle canvas when the transition effect changes', async () => {
@@ -556,29 +598,291 @@ describe('ShortcutGrid folder previews', () => {
   })
 })
 
-it('keeps virtual slots bounded and the destination interactive across rapid wrap and reversal', async () => {
+const pagerProps = {
+  items, columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true,
+  currentPage: 0, transitionDirection: 1, transitionEffect: 'slide' as const, transitionDuration: 300,
+}
+const active = '.shortcut-page[aria-hidden="false"]'
+const endTransform = () => Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'transform' })
+
+it('keeps one destination interactive across rapid two-page wraps and reversal', async () => {
   installAnimationEnvironment()
-  const wrapper = mount(ShortcutGrid, { props: { items, columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 0, transitionDirection: 1, transitionEffect: 'slide', transitionDuration: 300 } })
+  const wrapper = mount(ShortcutGrid, { props: pagerProps })
   for (let i = 1; i <= 12; i++) {
     await wrapper.setProps({ currentPage: i % 2, transitionDirection: i < 9 ? 1 : -1 })
-    expect(wrapper.get('.shortcut-page[aria-hidden="false"]').attributes('data-page-index')).toBe(String(i % 2))
-    expect(wrapper.findAll('.shortcut-page').length).toBeLessThanOrEqual(4)
+    expect(wrapper.findAll(active)).toHaveLength(1)
+    expect(wrapper.get(active).attributes('data-page-index')).toBe(String(i % 2))
+    expect(wrapper.findAll('.shortcut-page')).toHaveLength(2)
+    expect(wrapper.get('.shortcut-page[aria-hidden="true"]').attributes('inert')).toBeDefined()
   }
-  expect(wrapper.find('.launcher-swiper').exists()).toBe(true)
+  await wrapper.get(active + ' .shortcut-open').trigger('click')
+  expect(wrapper.emitted('open')?.[0]?.[0]).toEqual(items[0])
   wrapper.unmount()
 })
 
-it('uses the Swiper transform transition for committed pages', async () => {
+it.each([1, -1])('slides to the requested side of a two-page loop (%i) and recenters only on track completion', async direction => {
   installAnimationEnvironment()
-  const wrapper = mount(ShortcutGrid, { props: { items, columns: 2, rows: 1, iconSize: 64, iconRadius: 24, showNames: true, currentPage: 0, transitionDirection: 1, transitionEffect: 'slide', transitionDuration: 300 } })
-  try {
-    await wrapper.setProps({ currentPage: 1 })
-    const track = wrapper.get('.swiper-wrapper').element as HTMLElement
-    expect(track.style.transitionDuration).toBe('300ms')
-    expect(track.style.transform).toContain('translate3d')
-    expect(wrapper.emitted('animationState')?.some(args => args[0] === true)).toBe(true)
-    track.dispatchEvent(new Event('transitionend', { bubbles: true }))
-    await flushPromises()
-    expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
-  } finally { wrapper.unmount() }
+  const wrapper = mount(ShortcutGrid, { props: pagerProps })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  const source = wrapper.get(active).element
+  await wrapper.setProps({ currentPage: 1, transitionDirection: direction })
+  expect(track.style.transitionDuration).toBe('300ms')
+  expect(track.style.transform).toBe(`translate3d(${-100 * direction}%, 0, 0)`)
+  expect(wrapper.get<HTMLElement>(active).element.style.left).toBe(`${100 * direction}%`)
+  expect(wrapper.get('.shortcut-page[aria-hidden="true"]').element).toBe(source)
+  source.dispatchEvent(endTransform())
+  track.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName: 'opacity' }))
+  expect(wrapper.emitted('animationState')).toEqual([[true]])
+  track.dispatchEvent(endTransform())
+  await nextTick()
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
+  expect(track.style.transitionDuration).toBe('0ms')
+  expect(wrapper.get<HTMLElement>(active).element.style.left).toBe('0%')
+  wrapper.unmount()
+})
+
+const entries = (length: number) => Array.from({ length }, (_, i) => ({ ...items[i % items.length]!, id: 'entry-' + i }))
+
+it.each(['slide', 'trails'] as const)('keeps the two visible pages during a %s burst and reverses without reviving a stale transition', async transitionEffect => {
+  vi.useFakeTimers()
+  const wrapper = mount(ShortcutGrid, { props: { ...pagerProps, items: entries(500), transitionEffect }, attachTo: document.body })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  let x = 0
+  vi.spyOn(track, 'getBoundingClientRect').mockImplementation(() => new DOMRect(-x * 400, 0, 400, 80))
+  const page = (index: number) => wrapper.get<HTMLElement>(`[data-page-index="${index}"]`).element
+  const first = page(0)
+  const second = page(1)
+  wrapper.findAll<HTMLButtonElement>(active + ' .shortcut-open')[1]!.element.focus()
+  await wrapper.setProps({ currentPage: 1 })
+  x = .35
+  await wrapper.setProps({ currentPage: 2 })
+  expect(page(0)).toBe(first)
+  expect(page(1)).toBe(second)
+  expect(page(2).style.left).toBe('200%')
+  for (let index = 3; index < 15; index++) {
+    await wrapper.setProps({ currentPage: index })
+    expect(page(0)).toBe(first)
+    expect(page(1)).toBe(second)
+    expect(wrapper.findAll('.shortcut-page')).toHaveLength(3)
+    expect(wrapper.findAll('.shortcut-cell')).toHaveLength(6)
+    expect(page(index).style.left).toBe('200%')
+    expect(wrapper.get(active).element).toBe(page(index))
+    if (transitionEffect === 'trails') expect(wrapper.get('.trails-out.trails-to-next').element).toBe(second)
+  }
+  x = 1.3
+  await wrapper.setProps({ currentPage: 1, transitionDirection: -1 })
+  await nextTick()
+  expect(track.style.transform).toBe('translate3d(-100%, 0, 0)')
+  expect(wrapper.get(active).element).toBe(second)
+  if (transitionEffect === 'trails') expect(wrapper.get('.trails-out.trails-to-previous').element).toBe(page(14))
+  expect(document.activeElement?.closest('[data-item-id]')?.getAttribute('data-item-id')).toBe('entry-3')
+  track.dispatchEvent(endTransform())
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([true])
+  x = 1
+  track.dispatchEvent(endTransform())
+  await nextTick()
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
+  expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+  expect(second.style.left).toBe('0%')
+  expect(document.activeElement?.closest(active)).toBe(second)
+  vi.runAllTimers()
+  expect(wrapper.emitted('animationState')?.filter(([busy]) => !busy)).toHaveLength(1)
+  wrapper.unmount()
+})
+
+it('clamps a disappearing last page mid-turn and does not move focus away from an external control', async () => {
+  vi.useFakeTimers()
+  const wrapper = mount(ShortcutGrid, { props: { ...pagerProps, items: entries(5), currentPage: 1 }, attachTo: document.body })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  wrapper.findAll<HTMLButtonElement>(active + ' .shortcut-open')[1]!.element.focus()
+  await wrapper.setProps({ currentPage: 2 })
+  await nextTick()
+  expect(document.activeElement?.closest('[data-item-id]')?.getAttribute('data-item-id')).toBe('entry-4')
+  await wrapper.setProps({ items: entries(4) })
+  await nextTick()
+  expect(wrapper.get(active).attributes('data-page-index')).toBe('1')
+  expect(document.activeElement?.closest(active)).toBe(wrapper.get(active).element)
+  expect(wrapper.find('[data-page-index="2"]').exists()).toBe(false)
+  expect(track.style.transitionDuration).toBe('0ms')
+  vi.runAllTimers()
+  expect(wrapper.emitted('animationState')).toEqual([[true], [false]])
+
+  const outside = document.createElement('button')
+  document.body.append(outside)
+  outside.focus()
+  await wrapper.setProps({ currentPage: 0, columns: 4 })
+  await nextTick()
+  expect(wrapper.findAll('.shortcut-page')).toHaveLength(1)
+  expect(wrapper.findAll(active + ' .shortcut-open')).toHaveLength(4)
+  expect(document.activeElement).toBe(outside)
+  await wrapper.setProps({ items: [] })
+  expect(wrapper.findAll('.shortcut-page')).toHaveLength(0)
+  outside.remove()
+  wrapper.unmount()
+})
+
+it('keeps a direct jump one viewport wide and releases the wheel lock when no transitionend arrives', async () => {
+  vi.useFakeTimers()
+  const wrapper = mount(ShortcutGrid, { props: { ...pagerProps, items: entries(500), transitionEffect: 'trails' } })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  await wrapper.setProps({ currentPage: 201, transitionDirection: -1 })
+  expect(track.style.transform).toBe('translate3d(100%, 0, 0)')
+  expect(wrapper.get('.trails-out.trails-to-previous').attributes('data-page-index')).toBe('0')
+  expect(wrapper.get(active + ' .shortcut-cell').attributes('data-item-id')).toBe('entry-402')
+  vi.advanceTimersByTime(250)
+  await wrapper.setProps({ currentPage: 202, transitionDirection: 1 })
+  vi.advanceTimersByTime(220)
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([true])
+  expect(wrapper.get('.trails-out.trails-to-next').attributes('data-page-index')).toBe('201')
+  vi.runAllTimers()
+  await nextTick()
+  expect(track.style.transitionDuration).toBe('0ms')
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
+  expect(wrapper.find('.trails-out').exists()).toBe(false)
+  expect(wrapper.get(active).attributes('data-page-index')).toBe('202')
+  wrapper.unmount()
+})
+
+it.each(['slide', 'trails', 'particles'] as const)('cancels %s at runtime when motion is reduced and resumes only on a new turn', async transitionEffect => {
+  vi.useFakeTimers()
+  const media = Object.assign(new EventTarget(), { matches: false })
+  const remove = vi.spyOn(media, 'removeEventListener')
+  vi.stubGlobal('matchMedia', () => media)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  const wrapper = mount(ShortcutGrid, { props: { ...pagerProps, transitionEffect } })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  await wrapper.setProps({ currentPage: 1 })
+  expect(vi.getTimerCount()).toBeGreaterThan(0)
+  media.matches = true
+  media.dispatchEvent(new Event('change'))
+  await nextTick()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(wrapper.emitted('animationState')?.at(-1)).toEqual([false])
+  expect(track.style.transitionDuration).toBe('0ms')
+  expect(wrapper.get(active).attributes('data-page-index')).toBe('1')
+  expect(wrapper.find('.particles-out, .particles-in, .trails-out').exists()).toBe(false)
+  await wrapper.setProps({ currentPage: 0 })
+  expect(vi.getTimerCount()).toBe(0)
+  media.matches = false
+  media.dispatchEvent(new Event('change'))
+  expect(vi.getTimerCount()).toBe(0)
+  await wrapper.setProps({ currentPage: 1 })
+  expect(vi.getTimerCount()).toBeGreaterThan(0)
+  wrapper.unmount()
+  expect(remove).toHaveBeenCalledWith('change', expect.any(Function))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+function sendPointer(target: EventTarget, type: string, x: number, y: number, pointerType = 'touch', pointerId = 1) {
+  target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+    pointerId, pointerType, button: 0, clientX: x, clientY: y,
+  }))
+}
+
+it('previews either side of a two-page loop and returns to the same page on cancellation', async () => {
+  installAnimationEnvironment()
+  const wrapper = mount(ShortcutGrid, { props: pagerProps })
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  const page = wrapper.get(active).element
+  sendPointer(page, 'pointerdown', 300, 50)
+  sendPointer(page, 'pointermove', 100, 50, 'touch', 2)
+  await nextTick()
+  expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+  for (const dx of [-200, 200]) {
+    sendPointer(page, 'pointermove', 300 + dx, 50)
+    await nextTick()
+    expect(track.style.transform).toBe(`translate3d(${dx / 10}%, 0, 0)`)
+    expect(wrapper.get<HTMLElement>('[aria-hidden="true"].shortcut-page').element.style.left).toBe(`${-Math.sign(dx) * 100}%`)
+  }
+  sendPointer(page, 'pointercancel', 500, 50)
+  await nextTick()
+  expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+  track.dispatchEvent(endTransform())
+  await nextTick()
+  expect(wrapper.get(active).element).toBe(page)
+  expect(wrapper.emitted('swipe')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('keeps the track still when a cell gesture becomes a long-press drag or vertical scroll', async () => {
+  vi.useFakeTimers()
+  installAnimationEnvironment()
+  const wrapper = mount(ShortcutGrid, { props: pagerProps, attachTo: document.body })
+  wrapper.element.classList.add('launchpad-pages')
+  const button = wrapper.get(active + ' .shortcut-open').element
+  const track = wrapper.get<HTMLElement>('.shortcut-pages').element
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => button })
+
+  sendPointer(button, 'pointerdown', 195, 310)
+  vi.advanceTimersByTime(360)
+  sendPointer(button, 'pointermove', 95, 310)
+  await nextTick()
+  expect(wrapper.find('.shortcut-drag-ghost').exists()).toBe(true)
+  expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+  sendPointer(button, 'pointercancel', 95, 310)
+
+  sendPointer(button, 'pointerdown', 195, 310)
+  sendPointer(button, 'pointermove', 195, 275)
+  sendPointer(button, 'pointermove', 95, 270)
+  await nextTick()
+  expect(wrapper.element.scrollTop).toBe(40)
+  expect(track.style.transform).toBe('translate3d(0%, 0, 0)')
+  sendPointer(button, 'pointerup', 95, 270)
+  expect(wrapper.emitted('swipe')).toBeUndefined()
+  expect(wrapper.emitted('animationState')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('distinguishes gradual horizontal swipes from a long press and suppresses the synthetic click', async () => {
+  vi.useFakeTimers()
+  const wrapper = mount(ShortcutGrid, { props: pagerProps })
+  const button = wrapper.get(active + ' .shortcut-open')
+  sendPointer(button.element, 'pointerdown', 200, 40)
+  for (const x of [194, 188, 180, 130]) sendPointer(window, 'pointermove', x, 39)
+  vi.advanceTimersByTime(400)
+  sendPointer(window, 'pointerup', 120, 39)
+  await button.trigger('click')
+  expect(wrapper.emitted('swipe')).toEqual([[1]])
+  expect(wrapper.emitted('open')).toBeUndefined()
+  expect(wrapper.emitted('reorder')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it.each(['mouse', 'touch'])('supports %s sorting after an edge turn and cancels the next edge timer over the Dock', async pointerType => {
+  vi.useFakeTimers()
+  const wrapper = mount(ShortcutGrid, { props: { ...pagerProps, items: entries(8), dockItemIds: ['anchor'] } })
+  const viewport = wrapper.get('.shortcut-grid-viewport').element
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100))
+  const dock = document.createElement('nav')
+  dock.className = 'home-dock'
+  const target = document.createElement('button')
+  target.dataset.dockItemId = 'anchor'
+  dock.append(target)
+  let hit: Element = viewport
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => hit })
+  const begin = () => {
+    sendPointer(wrapper.get(active + ' .shortcut-open').element, 'pointerdown', 120, 40, pointerType)
+    if (pointerType === 'touch') vi.advanceTimersByTime(360)
+    sendPointer(window, 'pointermove', 390, 40, pointerType)
+  }
+  begin()
+  vi.advanceTimersByTime(480)
+  expect(wrapper.emitted('swipe')).toEqual([[1]])
+  await wrapper.setProps({ currentPage: 1 })
+  vi.advanceTimersByTime(500)
+  await nextTick()
+  hit = wrapper.get(active + ' [data-item-id="entry-3"]').element
+  sendPointer(window, 'pointermove', 270, 40, pointerType)
+  sendPointer(window, 'pointerup', 270, 40, pointerType)
+  expect(wrapper.emitted('reorder')).toEqual([['entry-0', 'entry-3']])
+  begin()
+  hit = target
+  sendPointer(window, 'pointermove', 390, 200, pointerType)
+  vi.advanceTimersByTime(500)
+  sendPointer(window, 'pointerup', 390, 200, pointerType)
+  expect(wrapper.emitted('swipe')).toEqual([[1]])
+  expect(wrapper.emitted('dock')).toEqual([['entry-2', 'anchor']])
+  expect(wrapper.emitted('reorder')).toHaveLength(1)
+  expect(wrapper.emitted('open')).toBeUndefined()
+  wrapper.unmount()
 })

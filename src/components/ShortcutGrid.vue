@@ -1,15 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Folder } from '@lucide/vue'
-import { Swiper, SwiperSlide } from 'swiper/vue'
-import { Virtual } from 'swiper/modules'
-import type { Swiper as SwiperInstance } from 'swiper'
-import 'swiper/css'
-import 'swiper/css/virtual'
-import { launcherIcons } from './launcherIcons'
+import { BuiltinIcon, launcherLabel } from './launcherIcons'
 import { maxDockItems, type LauncherItem, type PageTransitionEffect } from '../types'
 import { useShortcutDrag } from '../composables/useShortcutDrag'
-import { useShortcutParticles } from '../composables/useShortcutParticles'
+import { useShortcutPager } from '../composables/useShortcutPager'
 import { splitShortcutPages, reservedShortcutRows } from '../data/shortcutPagination'
 import type { DockDropHandler } from '../data/dockDrop'
 
@@ -32,6 +27,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  create: []
   open: [item: LauncherItem, event?: MouseEvent]
   edit: [item: LauncherItem]
   remove: [item: LauncherItem]
@@ -40,154 +36,21 @@ const emit = defineEmits<{
   reorder: [sourceId: string, targetId: string]
   moveByKeyboard: [itemId: string, direction: -1 | 1]
   swipe: [direction: number]
-  pageChange: [page: number]
   animationState: [busy: boolean]
 }>()
 
 const pageSize = computed(() => props.columns * props.rows)
 const reservedRows = computed(() => reservedShortcutRows(props.items.length, props.columns, props.rows))
 const pages = computed(() => splitShortcutPages(props.items, pageSize.value))
-const particleMode = computed(() => props.transitionEffect === 'particles')
-const displayPages = computed(() => {
-  const indices = particleMode.value
-    ? [...new Set([props.currentPage, outgoingPage.value?.index])].filter((index): index is number => index !== undefined)
-    : pages.value.map((_, index) => index)
-  return indices.map(pageIndex => ({ items: pages.value[pageIndex] ?? [], pageIndex }))
-})
-const swiperModules = [Virtual]
-const virtualOptions = { enabled: true, addSlidesBefore: 0, addSlidesAfter: 0 }
-const swiperOptions = computed(() => particleMode.value ? {} : {
-  modules: swiperModules,
-  virtual: pages.value.length > 3 ? virtualOptions : false,
-  initialSlide: props.currentPage,
-  loop: pages.value.length > 1,
-  slidesPerView: 1,
-  slidesPerGroup: 1,
-  speed: slideDuration(),
-  preventInteractionOnTransition: true,
-  noSwipingClass: 'shortcut-cell',
-  simulateTouch: false,
-  watchOverflow: true,
-})
 const contextItem = ref<LauncherItem>()
 const contextPosition = ref({ left: 0, top: 0 })
 const moveAnnouncement = ref('')
 const failedIconUrls = ref(new Map<string, string>())
 let contextMenuTrigger: HTMLElement | undefined
 const gridViewport = ref<HTMLElement>()
-const { draggingId, dragPosition, draggedItem, onPointerDown, openItem } = useShortcutDrag(props, emit, gridViewport, pages, moveAnnouncement)
-const outgoingPage = ref<{ index: number; effect: PageTransitionEffect; direction: number; duration: number }>()
-const incomingPage = ref<number>()
-let swiper: SwiperInstance | undefined
-let transitionTimer = 0
-let requestedPage: number | undefined
-let pendingFocus: string | undefined
-const { playParticleTransition, cancelParticleTransition } = useShortcutParticles(gridViewport)
-function cancelTransitionTimers() {
-  clearTimeout(transitionTimer)
-  cancelParticleTransition()
-}
-function prefersReducedMotion() {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-function slideDuration() {
-  return props.transitionEffect === 'slide' && prefersReducedMotion() ? 0
-    : props.transitionEffect === 'trails' ? Math.min(1200, Math.max(260, props.transitionDuration)) : props.transitionDuration
-}
-function restorePageFocus() {
-  const id = pendingFocus
-  pendingFocus = undefined
-  if (!id) return
-  void nextTick(() => {
-    const button = Array.from(gridViewport.value?.querySelectorAll<HTMLElement>('.shortcut-page[aria-hidden="false"] .shortcut-open') ?? [])
-      .find(el => el.closest<HTMLElement>('[data-item-id]')?.dataset.itemId === id)
-    if (!document.activeElement || document.activeElement === document.body || gridViewport.value?.contains(document.activeElement)) button?.focus({ preventScroll: true })
-  })
-}
-function onSwiper(instance: SwiperInstance) {
-  swiper = instance
-  instance.wrapperEl.classList.add('shortcut-pages')
-  requestedPage = undefined
-  emit('animationState', false)
-}
-function onTransitionEnd() {
-  requestedPage = undefined
-  emit('animationState', false)
-  restorePageFocus()
-  if (swiper && !swiper.destroyed && swiper.realIndex !== props.currentPage) navigateSwiper(props.currentPage)
-}
-function onSlideChange(instance: SwiperInstance) {
-  if (instance !== swiper || requestedPage !== undefined) return
-  if (instance.realIndex !== props.currentPage) emit('pageChange', instance.realIndex)
-}
-function navigateSwiper(page: number) {
-  const instance = swiper
-  if (!instance || instance.destroyed || instance.animating) return
-  if (instance.realIndex === page) { restorePageFocus(); return }
-  requestedPage = page
-  const speed = slideDuration()
-  emit('animationState', speed > 0)
-  const count = pages.value.length
-  const next = (instance.realIndex + 1) % count, prev = (instance.realIndex + count - 1) % count
-  if (page === next && (page !== prev || props.transitionDirection > 0)) instance.slideNext(speed)
-  else if (page === prev) instance.slidePrev(speed)
-  else if (instance.params.loop) instance.slideToLoop(page, speed)
-  else instance.slideTo(page, speed)
-  if (!speed) { requestedPage = undefined; emit('animationState', false); restorePageFocus() }
-}
-watch(() => props.currentPage, (pageIndex, previousPage) => {
-  if (pageIndex === previousPage) return
-  const focusedButton = document.activeElement instanceof HTMLElement
-    ? document.activeElement.closest<HTMLElement>('.shortcut-open')
-    : null
-  const focusedItemId = focusedButton?.closest<HTMLElement>('[data-item-id]')?.dataset.itemId
-  const focusedItemIndex = focusedItemId ? props.items.findIndex((item) => item.id === focusedItemId) : -1
-  if (focusedItemIndex >= 0 && props.items.length > 0) {
-    const slot = focusedItemIndex % pageSize.value
-    const targetIndex = Math.min(pageIndex * pageSize.value + slot, props.items.length - 1)
-    const targetId = props.items[targetIndex]?.id
-    if (targetId) pendingFocus = targetId
-  }
-  cancelTransitionTimers()
-  const direction = props.transitionDirection < 0 ? -1 : 1
-  const duration = prefersReducedMotion()
-    ? Math.min(1200, Math.max(420, props.transitionDuration))
-    : Math.max(260, props.transitionDuration)
-  incomingPage.value = props.transitionEffect === 'particles' ? pageIndex : undefined
-  if (props.transitionEffect !== 'slide') {
-    outgoingPage.value = {
-      index: previousPage,
-      effect: props.transitionEffect,
-      direction,
-      duration,
-    }
-    if (props.transitionEffect === 'particles') playParticleTransition(previousPage, direction, duration)
-    if (props.transitionEffect === 'trails') transitionTimer = window.setTimeout(() => {
-      outgoingPage.value = undefined
-      transitionTimer = 0
-    }, duration + 160)
-  }
-
-  if (props.transitionEffect === 'particles') {
-    restorePageFocus()
-    const particleDuration = Math.max(duration + 140, 1220)
-    transitionTimer = window.setTimeout(() => {
-      outgoingPage.value = undefined
-      incomingPage.value = undefined
-      transitionTimer = 0
-    }, particleDuration)
-    return
-  }
-  navigateSwiper(pageIndex)
-})
-
-watch(() => [pages.value.length, props.transitionEffect] as const, () => {
-  cancelTransitionTimers()
-  outgoingPage.value = undefined
-  incomingPage.value = undefined
-  requestedPage = undefined
-  emit('animationState', false)
-}, { flush: 'post' })
+const { draggingId, dragPosition, draggedItem, onPointerDown, openItem, canPreviewSwipe } = useShortcutDrag(props, emit, gridViewport, pages, moveAnnouncement)
+const { slots, current, turn, particles, trackStyle, startPreview, movePreview, endPreview, onTransitionEnd } =
+  useShortcutPager(props, pages, gridViewport, busy => emit('animationState', busy))
 
 watch(() => [...props.items, ...(props.folderShortcuts ?? [])].map((item) => [item.id, item.icon] as const), (icons) => {
   if (!failedIconUrls.value.size) return
@@ -332,18 +195,14 @@ function closeContextOnEscape(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('click', handleWindowClick)
-  window.addEventListener('keydown', closeContextOnEscape)
 })
 onBeforeUnmount(() => {
-  cancelTransitionTimers()
-  emit('animationState', false)
   window.removeEventListener('click', handleWindowClick)
-  window.removeEventListener('keydown', closeContextOnEscape)
 })
 </script>
 
 <template>
-  <div class="shortcut-grid-wrap" @click="closeContextMenu()">
+  <div class="shortcut-grid-wrap" @click="closeContextMenu()" @keydown="closeContextOnEscape">
     <span id="launcher-reorder-hint" class="visually-hidden">按 Shift 加左右方向键可调整此入口的位置。</span>
     <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
     <div
@@ -353,66 +212,63 @@ onBeforeUnmount(() => {
       :style="{ left: `${dragPosition.x}px`, top: `${dragPosition.y}px`, '--shortcut-size': `${iconSize}px`, '--shortcut-radius': `${iconRadius}px` }"
     >
       <span class="shortcut-icon" :class="{ builtin: draggedItem.action }" :data-action="draggedItem.action" :style="{ backgroundColor: draggedItem.action ? undefined : draggedItem.color }">
-        <component v-if="draggedItem.action && launcherIcons[draggedItem.action]" :is="launcherIcons[draggedItem.action]" :size="35" :stroke-width="1.8" />
+        <BuiltinIcon v-if="draggedItem.action" :item="draggedItem" :size="35" />
         <img v-else-if="hasUsableIcon(draggedItem)" class="shortcut-picture" :src="draggedItem.icon" decoding="async" alt="" draggable="false" @error="handleIconError(draggedItem)" />
         <Folder v-else-if="draggedItem.folder" :size="35" :stroke-width="2.2" />
         <span v-else class="shortcut-mark">{{ draggedItem.mark }}</span>
-        <span v-if="draggedItem.badge" class="shortcut-badge">{{ draggedItem.badge }}</span>
       </span>
       <span v-if="showNames" class="shortcut-name">{{ draggedItem.title }}</span>
     </div>
-    <div ref="gridViewport" class="shortcut-grid-viewport" :style="{
-      '--grid-columns': columns,
-      '--grid-rows': reservedRows,
-      '--shortcut-size': `${iconSize}px`,
-      '--shortcut-radius': `${iconRadius}px`,
-      '--outgoing-duration': `${outgoingPage?.duration ?? 0}ms`,
-      '--incoming-duration': `${outgoingPage?.duration ?? transitionDuration}ms`,
-    }">
-      <component
-        :is="particleMode ? 'div' : Swiper"
-        :key="`${transitionEffect}-${pages.length}`"
-        v-bind="swiperOptions"
-        :class="particleMode ? 'shortcut-pages particles-mode motion-opt-in' : 'launcher-swiper'"
-        :style="particleMode ? { transform: 'none' } : undefined"
-        @swiper="onSwiper"
-        @slide-change="onSlideChange"
-        @transition-start="emit('animationState', true)"
-        @transition-end="onTransitionEnd"
+    <button v-if="!items.length" type="button" class="launcher-empty" tabindex="-1" @click="emit('create')">工作区为空，添加快捷入口</button>
+    <div
+      ref="gridViewport"
+      class="shortcut-grid-viewport"
+      :style="{
+        '--grid-columns': columns,
+        '--grid-rows': reservedRows,
+        '--shortcut-size': `${iconSize}px`,
+        '--shortcut-radius': `${iconRadius}px`,
+        '--outgoing-duration': `${turn?.duration ?? 0}ms`,
+      }"
+      @pointerdown="startPreview"
+      @pointermove="canPreviewSwipe() && movePreview($event)"
+      @pointerup="endPreview"
+      @pointercancel="endPreview"
+    >
+      <div
+        class="shortcut-pages"
+        :class="{ 'particles-mode': particles }"
+        :style="trackStyle"
+        @transitionend.self="onTransitionEnd"
       >
-          <component
-            :is="particleMode ? 'section' : SwiperSlide"
-            :tag="particleMode ? undefined : 'section'"
-            v-for="renderPage in displayPages"
-            :key="renderPage.pageIndex"
-            :virtual-index="particleMode ? undefined : renderPage.pageIndex"
-            class="shortcut-page"
-            :class="{
-              'particles-out': outgoingPage?.index === renderPage.pageIndex && outgoingPage.effect === 'particles',
-              'particles-in': incomingPage === renderPage.pageIndex && particleMode,
-              'trails-out': outgoingPage?.index === renderPage.pageIndex && outgoingPage.effect === 'trails',
-              'trails-to-next': outgoingPage?.index === renderPage.pageIndex && outgoingPage.effect === 'trails' && outgoingPage.direction > 0,
-              'trails-to-previous': outgoingPage?.index === renderPage.pageIndex && outgoingPage.effect === 'trails' && outgoingPage.direction < 0,
-            }"
-            :data-page-index="renderPage.pageIndex"
-            :data-clone="String(renderPage.pageIndex !== currentPage && !particleMode)"
-            :aria-hidden="renderPage.pageIndex !== currentPage"
-            :inert="renderPage.pageIndex !== currentPage || undefined"
-            :style="particleMode ? { '--grid-rows': reservedRows, '--outgoing-duration': `${outgoingPage?.duration ?? 0}ms`, '--incoming-duration': `${outgoingPage?.duration ?? transitionDuration}ms` } : undefined"
-          >
+        <section
+          v-for="{ index, slot } in slots"
+          :key="index"
+          class="shortcut-page"
+          :class="{
+            'particles-out': particles && index === turn?.from,
+            'particles-in': particles && turn && index === current,
+            'trails-out': transitionEffect === 'trails' && index === turn?.from,
+            'trails-to-next': transitionEffect === 'trails' && index === turn?.from && turn.direction > 0,
+            'trails-to-previous': transitionEffect === 'trails' && index === turn?.from && turn.direction < 0,
+          }"
+          :data-page-index="index"
+          :aria-hidden="index !== current"
+          :inert="index !== current || undefined"
+          :style="{ left: `${slot * 100}%` }"
+        >
           <article
-            v-for="(item, itemIndex) in renderPage.items"
+            v-for="item in pages[index]"
             :key="item.id"
             class="shortcut-cell"
             :class="{ dragging: draggingId === item.id }"
             :data-item-id="item.id"
-            :style="{ '--entry-index': itemIndex }"
             @pointerdown="onPointerDown($event, item)"
             @contextmenu="openContextMenu($event, item)"
           >
-            <button class="shortcut-open" type="button" :aria-label="`打开${item.title}`" aria-describedby="launcher-reorder-hint" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" :aria-haspopup="item.folder ? 'dialog' : item.shortcut ? 'menu' : undefined" @click="openItem($event, item)" @auxclick.middle.prevent="openItem($event, item)" @keydown="handleShortcutKeydown($event, item)">
+            <button class="shortcut-open" type="button" :aria-label="'打开' + launcherLabel(item)" aria-describedby="launcher-reorder-hint" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" :aria-haspopup="item.folder ? 'dialog' : item.shortcut ? 'menu' : undefined" @click="openItem($event, item)" @auxclick.middle.prevent="openItem($event, item)" @keydown="handleShortcutKeydown($event, item)">
               <span class="shortcut-icon" :class="{ builtin: item.action }" :data-action="item.action" :style="{ backgroundColor: item.action ? undefined : item.color }">
-                <component v-if="item.action && launcherIcons[item.action]" :is="launcherIcons[item.action]" :size="35" :stroke-width="1.8" />
+                <BuiltinIcon v-if="item.action" :item="item" :size="35" />
                 <img v-else-if="hasUsableIcon(item)" class="shortcut-picture" :src="item.icon" decoding="async" alt="" draggable="false" @error="handleIconError(item)" />
                 <span v-else-if="item.folder" class="folder-preview-grid">
                   <span v-for="shortcut in folderPreviewItems(item)" :key="shortcut.id" class="folder-preview-tile" :style="{ backgroundColor: shortcut.color }">
@@ -422,13 +278,12 @@ onBeforeUnmount(() => {
                   <Folder v-if="!folderPreviewItems(item).length" :size="35" :stroke-width="2.2" />
                 </span>
                 <span v-else class="shortcut-mark">{{ item.mark }}</span>
-                <span v-if="item.badge" class="shortcut-badge">{{ item.badge }}</span>
               </span>
               <span v-if="showNames" class="shortcut-name">{{ item.title }}</span>
             </button>
           </article>
-        </component>
-      </component>
+        </section>
+      </div>
     </div>
 
     <ShortcutContextMenu

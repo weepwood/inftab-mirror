@@ -31,7 +31,7 @@ watch(()=>[props.targetId,props.targetSequence] as const,async ([id])=>{
  query.value='';filter.value='all'
  await nextTick()
  const row=[...(list.value?.querySelectorAll<HTMLElement>('[data-todo-id]')??[])].find(el=>el.dataset.todoId===id)
- row?.scrollIntoView({block:'nearest'})
+ row?.scrollIntoView?.({block:'nearest'})
  row?.querySelector<HTMLButtonElement>('.todo-check')?.focus()
 },{immediate:true,flush:'post'})
 

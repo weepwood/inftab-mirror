@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { availablePanelIds } from '../plugins/ids'
 import { activeWindow, activateWindow, closeWindow, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
 describe('desktop window manager', () => {
   it('opens independent locations and reactivates without duplicating windows', () => {
@@ -45,4 +46,13 @@ it('isolates active windows by space and rehomes removed spaces',()=>{
  expect(activeWindow(state,'b')).toBeUndefined()
  expect(activeWindow(state,'a')).toBe(2)
  expect(reconcileWindowSpaces(state,['b'],'b').windows.every(w=>w.spaceId==='b')).toBe(true)
+})
+
+it.each(availablePanelIds)('restores and closes the same %s instance across Spaces', panelId => {
+  const opened = openWindow(emptyWindows(), { panelId, workspaceId: 'home' })
+  const minimized = updateWindow(opened, 1, { minimized: true, maximized: true })
+  const restored = openWindow(minimized, { panelId, workspaceId: 'work' })
+  expect(restored.windows).toHaveLength(1)
+  expect(restored.windows[0]).toMatchObject({ id: 1, panelId, spaceId: 'home', minimized: false, maximized: true })
+  expect(closeWindow(restored, 1).windows).toEqual([])
 })

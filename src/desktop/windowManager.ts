@@ -1,5 +1,6 @@
 import type { PanelId } from '../plugins/ids'
 export interface WindowLocation { workspaceId: string; folderId?: string; panelId?: PanelId; targetId?:string; sequence?:number }
+export interface WindowRequest extends WindowLocation { sequence: number; windowId?: number }
 export interface DesktopWindow extends WindowLocation {
   id: number
   spaceId: string
@@ -25,8 +26,13 @@ export function activateWindow(state: WindowState, id: number): WindowState {
   if (state.windows.at(-1)?.id === id && !window.minimized) return state
   return { ...state, windows: [...state.windows.filter(w => w.id !== id), { ...window, minimized: false }] }
 }
+// Tools are singletons across Spaces. Finder windows are keyed by their original location.
+export function matchesWindow(window: DesktopWindow, location: WindowLocation) {
+  return location.panelId ? window.panelId === location.panelId
+    : !window.panelId && window.workspaceId === location.workspaceId && window.folderId === location.folderId
+}
 export function openWindow(state: WindowState, location: WindowLocation): WindowState {
-  const existing = state.windows.find(w => location.panelId ? w.panelId === location.panelId : !w.panelId && w.workspaceId === location.workspaceId && w.folderId === location.folderId)
+  const existing = state.windows.find(window => matchesWindow(window, location))
   if (existing) {
     const updated=location.targetId?{...state,windows:state.windows.map(w=>w.id===existing.id?{...w,targetId:location.targetId,sequence:location.sequence}:w)}:state
     return activateWindow(updated, existing.id)

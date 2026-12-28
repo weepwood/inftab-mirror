@@ -1,5 +1,7 @@
 import { folderParents, folderDescendants, planFolderParent } from '../data/folderTree'
-import type { HomeWorkspace } from '../data/homeWorkspaces'
+import { defaultHomeWorkspaceId, type HomeWorkspace } from '../data/homeWorkspaces'
+import { freshLayout } from './layout'
+import { launcherItems } from '../data/defaults'
 import type { ShortcutFolder } from '../types'
 
 type State = { workspaces: HomeWorkspace[]; folders: ShortcutFolder[]; shortcutIds: readonly string[] }
@@ -53,6 +55,40 @@ export function planWorkspaceMove(state: State, ids: readonly string[], targetId
   return { workspaces, folders }
 }
 
+/** Remove a non-default Space while preserving all of its user-owned items. */
+export function planWorkspaceRemoval(state: State, id: string, builtInIds: readonly string[] = launcherItems.map(item => item.id)): MovePlan | undefined {
+  if (id === defaultHomeWorkspaceId) return
+  const removed = state.workspaces.find(workspace => workspace.id === id)
+  const target = state.workspaces.find(workspace => workspace.id === defaultHomeWorkspaceId)
+  if (!removed || !target) return
+  const builtIns = new Set(builtInIds)
+  const validItems = new Set([...state.shortcutIds, ...state.folders.map(folder => folder.id)])
+  if (removed.itemIds.some(itemId => !builtIns.has(itemId) && !validItems.has(itemId))) return
+  if (removed.itemIds.some(itemId => !builtIns.has(itemId) && state.workspaces.some(workspace => workspace.id !== id && workspace.itemIds.includes(itemId)))) return
+  const moved = removed.itemIds.filter(itemId => !builtIns.has(itemId))
+  const owned = new Set(moved)
+  // Do not transfer the deleted Space's grid preference or shared app positions.
+  const positions = Object.entries(removed.desktop?.positions ?? {}).filter(([key]) => owned.has(key))
+  const desktop = positions.length
+    ? { ...(target.desktop ?? freshLayout()), positions: { ...Object.fromEntries(positions), ...target.desktop?.positions } }
+    : target.desktop
+  for (const folder of state.folders) {
+    const inSpace = owned.has(folder.id)
+    if (folder.parentId && owned.has(folder.parentId) !== inSpace) return
+    if (folder.shortcutIds.some(member => owned.has(member) !== inSpace)) return
+  }
+  const workspaces = state.workspaces
+    .filter(workspace => workspace.id !== id)
+    .map(workspace => workspace.id !== defaultHomeWorkspaceId
+      ? workspace
+      : {
+          ...workspace,
+          itemIds: [...new Set([...workspace.itemIds, ...moved])],
+          ...(desktop ? { desktop } : {}),
+        })
+  return { workspaces, folders: state.folders }
+}
+
 export function planFolderMembership(state: State, ids: readonly string[], targetId: string | null): ShortcutFolder[] | undefined {
   if (!ids.length) return
   const owners = getOwners(state.workspaces)
@@ -71,7 +107,7 @@ export function planFolderMembership(state: State, ids: readonly string[], targe
 }
 
 export interface FinderClipboard { mode:'cut'|'copy'; ids:string[]; workspaceId:string; folderId:string|null }
-export type DesktopMutation = {kind:'recover';id:string;direction:'rollback'|'complete'|'keep'}|{kind:'reparent';ids:string[];workspaceId:string;folderId:string|null}|{kind:'undo'|'redo'}|{kind:'move';ids:string[];workspaceId:string}|{kind:'membership';ids:string[];folderId:string|null}|{kind:'paste';clipboard:FinderClipboard;workspaceId:string;folderId:string|null}
+export type DesktopMutation = {kind:'recover';id:string;direction:'rollback'|'complete'|'keep'}|{kind:'reparent';ids:string[];workspaceId:string;folderId:string|null}|{kind:'undo'|'redo'}|{kind:'move';ids:string[];workspaceId:string}|{kind:'membership';ids:string[];folderId:string|null}|{kind:'delete';ids:string[];workspaceId:string}|{kind:'remove-space';id:string;expected?:string}|{kind:'paste';clipboard:FinderClipboard;workspaceId:string;folderId:string|null}
 export function planPaste(state:State,clipboard:FinderClipboard,workspaceId:string,folderId:string|null,copyIds:string[]=[]):MovePlan|undefined {
  const ids=[...new Set(clipboard.ids)]
  const owners=getOwners(state.workspaces)

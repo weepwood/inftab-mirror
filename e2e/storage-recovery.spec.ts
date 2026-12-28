@@ -10,7 +10,7 @@ function storedTitles(page: Page) {
 }
 
 async function openTodos(page: Page) {
-  await page.getByRole('button', { name: '打开待办事项', exact: true }).click()
+  await page.locator('.desktop-surface').getByRole('button', { name: '待办事项', exact: true }).click()
   const panel = page.getByRole('dialog', { name: '待办事项', exact: true })
   await expect(panel.getByRole('textbox', { name: '添加一项待办' })).toBeVisible()
   return panel
@@ -39,8 +39,7 @@ test('a saved todo edit survives a reload', async ({ page }) => {
   await expect.poll(() => storedTitles(page)).toEqual(['Edited title'])
 
   await page.reload()
-  const restored = await openTodos(page)
-  await expect(restored.locator('.todo-list li')).toHaveText(['Edited title'])
+  await expect(panel.locator('.todo-list li')).toHaveText(['Edited title'])
 })
 
 test('does not overwrite corrupt shortcut storage or its valid associations on startup', async ({ page }) => {
@@ -148,8 +147,7 @@ test.describe('pending todo edits', () => {
 
       await page.clock.resume()
       await page.reload()
-      const restored = await openTodos(page)
-      await expect(restored.getByText('还没有待办事项')).toBeVisible()
+      await expect(panel.getByText('还没有待办事项')).toBeVisible()
       expect(await storedTitles(page)).toBeNull()
     } finally { await other.close() }
   })

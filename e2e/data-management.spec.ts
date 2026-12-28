@@ -1,10 +1,11 @@
+import { openSystemSettings } from './shell'
 import { expect, test } from '@playwright/test'
 
 test('HTML preview, tags, batch deletion and IndexedDB recovery preserve data', async ({ page }) => {
   await page.goto('/')
-  await page.locator('.home-actions').getByRole('button', { name: '打开设置' }).click()
-  const panel = page.getByRole('dialog', { name: '设置' })
-  await panel.getByRole('button', { name: '数据', exact: true }).click()
+  await openSystemSettings(page)
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await panel.getByRole('button', { name: '数据管理', exact: true }).click()
   await panel.getByRole('button', { name: '打开数据管理' }).click()
   const manager = panel.locator('.shortcut-manager')
   await expect(manager).toBeVisible()
