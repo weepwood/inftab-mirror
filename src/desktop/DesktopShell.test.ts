@@ -4,6 +4,7 @@ import { nextTick, ref } from 'vue'
 import { compactShell, dockPreview } from '../shell/shellState'
 import { afterEach, expect, it, vi } from 'vitest'
 import { launcherItems } from '../data/defaults'
+import { dockDragMime } from '../data/dockDrop'
 import DesktopShell from './DesktopShell.vue'
 
 const link = (id: string) => {
@@ -19,9 +20,12 @@ function setup(preview = ref()) {
   return wrapper
 }
 function mouseDrag(element: Element, button = 0) {
-  return (type:string,x=870,y=2) => element.dispatchEvent(Object.assign(
-    new Event(type,{bubbles:true,cancelable:true}), {pointerId:1,pointerType:'mouse',button,buttons:button===2?2:1,clientX:x,clientY:y},
-  ))
+  const buttons = button === 2 ? 2 : 1
+  return (type:string,x=870,y=2) => element.dispatchEvent(new PointerEvent(type, {
+    bubbles:true, cancelable:true, pointerId:1, pointerType:'mouse', clientX:x, clientY:y,
+    button:type === 'pointermove' ? -1 : button,
+    buttons:type === 'pointerdown' || type === 'pointermove' ? buttons : 0,
+  }))
 }
 afterEach(() => {
   wrapper?.unmount()
@@ -57,6 +61,111 @@ it('keeps context focus on the invoking icon and excludes built-ins from batch a
   expect(shell.find('[aria-label="加入文件夹"]').exists()).toBe(true)
   expect(shell.findAll('.desktop-icon.selected')).toHaveLength(1)
   expect(shell.emitted('open')).toBeUndefined()
+})
+
+it.each([true, false])('accepts a right click after an interrupted left drag with the same pointer (native drag=%s)', async native => {
+  const shell = setup()
+  const icon = shell.get<HTMLButtonElement>('[data-item-id="a"]')
+  await shell.get('[data-item-id="b"]').trigger('keydown', {key:' '})
+  const pointer = (type:string, button:number, buttons:number, clientY:number) => icon.element.dispatchEvent(
+    new PointerEvent(type, {bubbles:true, cancelable:true, pointerId:1, pointerType:'mouse', button, buttons, clientX:870, clientY}),
+  )
+  pointer('pointerdown', 0, 1, 40)
+  if (native) {
+    const dataTransfer = {effectAllowed:'', setData:vi.fn()}
+    await icon.trigger('dragstart', {dataTransfer})
+    expect(dataTransfer.setData).toHaveBeenCalledWith(dockDragMime, 'a')
+    await icon.trigger('dragend', {dataTransfer})
+    icon.element.dispatchEvent(new MouseEvent('click', {bubbles:true, detail:1}))
+    expect(shell.emitted('open')).toBeUndefined()
+  } else {
+    pointer('pointermove', -1, 1, 232)
+  }
+  // No pointerup, pointercancel or lostpointercapture reached the icon.
+  pointer('pointermove', -1, 0, 48)
+  pointer('pointerdown', 2, 2, 48)
+  if (native) await icon.trigger('contextmenu', {button:2, buttons:2})
+  expect(shell.find('.desktop-menu').exists()).toBe(false)
+  pointer('pointerup', 2, 0, 48)
+  if (!native) await icon.trigger('contextmenu', {button:2, buttons:0})
+  await nextTick()
+  expect(icon.attributes('aria-pressed')).toBe('true')
+  expect(document.activeElement).toBe(shell.get('.desktop-menu [role="menuitem"]').element)
+  await shell.get('.desktop-menu').trigger('keydown', {key:'Escape'})
+  expect(document.activeElement).toBe(icon.element)
+  expect(shell.emitted('open')).toBeUndefined()
+  expect(shell.emitted('layout')).toBeUndefined()
+})
+
+it('opens the icon menu when WebKit drops the right pointerdown after a native drag', async () => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const symbol = icon.get('.desktop-symbol')
+  await shell.get('[data-item-id="b"]').trigger('keydown', {key:' '})
+  const pointer = mouseDrag(icon.element)
+  pointer('pointerdown')
+  await icon.trigger('dragstart')
+  pointer('lostpointercapture')
+  await icon.trigger('dragend')
+
+  // No left pointerup and no right pointerdown. The mouse events still arrive.
+  const right = {button:2, buttons:2, clientX:870, clientY:48}
+  await symbol.trigger('mousedown', right)
+  await symbol.trigger('contextmenu', right)
+  mouseDrag(icon.element, 2)('pointerup', 870, 48)
+  await symbol.trigger('mouseup', {...right, buttons:0})
+  const menu = shell.get<HTMLElement>('.desktop-menu')
+  expect(menu.element.style.left).toBe('870px')
+  expect(menu.element.style.top).toBe('48px')
+  expect(shell.findAll('.desktop-icon.selected').map(el => el.attributes('data-item-id'))).toEqual(['a'])
+  expect(document.activeElement).toBe(menu.get('[role="menuitem"]').element)
+  await menu.trigger('keydown', {key:'Escape'})
+  expect(document.activeElement).toBe(icon.element)
+  expect(shell.emitted('open')).toBeUndefined()
+  expect(shell.emitted('layout')).toBeUndefined()
+})
+
+it('keeps the release position and menu focus when contextmenu follows pointerup', async () => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const right = mouseDrag(icon.element, 2)
+  right('pointerdown', 870, 48)
+  right('pointerup', 870, 48)
+  await nextTick()
+  const menu = shell.get<HTMLElement>('.desktop-menu')
+  await menu.trigger('keydown', {key:'ArrowDown'})
+  await icon.trigger('contextmenu', {button:2, clientX:872, clientY:49})
+  expect(menu.element.style.left).toBe('870px')
+  expect(menu.element.style.top).toBe('48px')
+  expect(document.activeElement).toBe(menu.findAll('[role="menuitem"]')[1]!.element)
+})
+
+it.each([50, 210])('ignores a trailing contextmenu after a right move at %i ms, then accepts a fresh right click', async delay => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const right = mouseDrag(icon.element, 2)
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+  right('pointerdown', 870, 48)
+  now.mockReturnValue(delay)
+  right('pointermove', 678, 48)
+  right('pointerup', 678, 48)
+  await icon.trigger('contextmenu', {button:2, clientX:678, clientY:48})
+  expect(shell.find('.desktop-menu').exists()).toBe(false)
+  expect(shell.emitted('layout') ?? []).toHaveLength(delay === 210 ? 1 : 0)
+  expect(shell.emitted('open')).toBeUndefined()
+  await icon.trigger('contextmenu', {button:2, clientX:678, clientY:48})
+  expect(document.activeElement).toBe(shell.get('.desktop-menu button').element)
+})
+
+it('does not carry a cancelled right press across a new mousedown without pointerdown', async () => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const right = mouseDrag(icon.element, 2)
+  right('pointerdown')
+  right('pointercancel')
+  await icon.trigger('mousedown', {button:2, buttons:2})
+  await icon.trigger('contextmenu', {button:2, buttons:2})
+  expect(document.activeElement).toBe(shell.get('.desktop-menu button').element)
 })
 
 it('turns a marquee into one batch and cancels a pointer move without committing layout', async () => {
@@ -148,6 +257,8 @@ it.each([false, true])('snaps a single icon from the right but translates a grou
   preview()
   window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))
   pointer('pointerup',52,274)
+  await shell.get('.desktop-canvas').trigger('contextmenu', {button:2, clientX:52, clientY:274})
+  expect(shell.find('.desktop-menu').exists()).toBe(false)
   expect(first.element.style.transform).toBe('')
   expect(second.element.style.transform).toBe('')
   preview()
@@ -237,6 +348,8 @@ it('separates scrolling, long press and explicit compact reorder from desktop ge
     touch('pointermove', 0, 48)
     await vi.advanceTimersByTimeAsync(480)
     touch('pointercancel')
+    first.element.dispatchEvent(new PointerEvent('contextmenu', {bubbles:true, pointerType:'touch', button:2}))
+    await nextTick()
     expect(wrapper.find('.desktop-menu').exists()).toBe(false)
     touch('pointerdown')
     await vi.advanceTimersByTimeAsync(480)

@@ -16,6 +16,10 @@
   --dock-dot: #22252acc;
   --label-shadow: 0 1px 2px #000e, 0 0 5px #000a, 0 0 12px #0005;
 }
+/* Bound the blur radius in device pixels on dense displays. */
+@media (min-resolution: 2dppx) {
+  .mac-shell { --glass-blur: 12px; }
+}
 .mac-shell.theme-dark {
   --glass: color-mix(in srgb, var(--mac-bar) 76%, transparent);
   --bar-saturation: 175%;
@@ -52,7 +56,7 @@
   inset: 0;
   z-index: -1;
   background: var(--glass);
-  backdrop-filter: saturate(var(--bar-saturation)) blur(32px);
+  backdrop-filter: saturate(var(--bar-saturation)) blur(var(--glass-blur, 32px));
   box-shadow: 0 1px 0 var(--bar-edge), inset 0 1px 0 var(--bar-highlight);
 }
 .menu-bar :is(.desktop-menus, .menu-anchor) { display: flex; align-items: stretch; }
@@ -500,7 +504,7 @@
   background: var(--dock-glass);
   border: 1px solid var(--dock-line);
   box-shadow: 0 8px 28px #0003, 0 2px 6px #0002, inset 0 1px 0 #ffffff42;
-  backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur, 26px)) saturate(180%);
   transform: scaleY(var(--dock-lift,1));
   transform-origin: center bottom;
 }
@@ -805,7 +809,7 @@
   color: var(--mac-ink);
   font: 14px var(--mac-font);
   box-shadow: 0 28px 90px #0004, 0 5px 22px #0002, var(--menu-edge);
-  backdrop-filter: blur(48px) saturate(175%);
+  backdrop-filter: blur(var(--glass-blur, 48px)) saturate(175%);
 }
 .spotlight::backdrop { background: #08111c1c; }
 @media (min-width: 900px) and (min-height: 500px) {

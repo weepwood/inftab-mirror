@@ -87,6 +87,7 @@ const holdMs=180,touchHoldMs=450,moveThreshold=5
 type Press={pointer:number;button:number;item:LauncherItem;el:HTMLElement;x:number;y:number;at:number;travelled:boolean;touch?:boolean;timer?:ReturnType<typeof setTimeout>}
 let press:Press|undefined
 let suppressClick=false
+let pendingPointerContext=false
 const moving=ref(false),touchArrange=ref(false)
 // Snap from the same right edge as unsaved icons, even at fractional grid widths.
 function landingPoint(p: Point) {
@@ -155,6 +156,8 @@ function startDockDrag(event: DragEvent, item: LauncherItem) {
     event.preventDefault()
     return
   }
+  // Native dragging takes over the mouse and may swallow the icon's pointerup.
+  if (press?.button === 0) cancelDrag()
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     setDockDragData(event.dataTransfer, item.id)
@@ -173,6 +176,7 @@ function pointerStart(event:PointerEvent,item:LauncherItem){
     openMenu(p.x,p.y,item,el,false)
   },touchHoldMs)
   if(event.button===2){
+    pendingPointerContext=true
     event.preventDefault();event.stopPropagation()
     el.focus({preventScroll:true})
     if(!selected.value.includes(item.id))selected.value=[item.id]
@@ -331,7 +335,15 @@ function openMenu(x:number,y:number,item?:LauncherItem,trigger?:HTMLElement,focu
     if(focus)root.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true})
   })
 }
-function context(event:MouseEvent){openMenu(event.clientX,event.clientY,undefined,surface.value)}
+function context(event:MouseEvent,item?:LauncherItem){
+  // A right press leaves the decision to pointerEnd, including after a drag.
+  // Its native contextmenu can arrive on either side of pointerup.
+  if(pendingPointerContext){pendingPointerContext=false;return}
+  // WebKit can omit pointerdown on the first right click after native dragging.
+  if(item && (press || marquee.value || event.button!==2 || menuTrigger===event.currentTarget ||
+    ('pointerType' in event && event.pointerType==='touch')))return
+  openMenu(event.clientX,event.clientY,item,item ? event.currentTarget as HTMLElement : surface.value)
+}
 function menuAction(action:()=>void){closeMenu(true);action()}
 function openMenuItem(){const item=menu.value?.item;menuAction(()=>{if(item)emit('open',item)})}
 function pinMenuItem(){const item=menu.value?.item;menuAction(()=>{if(item)emit('pin',item.id)})}
@@ -341,8 +353,10 @@ function moveSelected(workspaceId:string){const ids=movableItems.value.map(item=
 function membershipSelected(folderId:string|null){const ids=selectedLinks.value.map(item=>item.id);if(ids.length)menuAction(()=>emit('membershipBatch',ids,folderId))}
 
 function outside(event:PointerEvent){
+  pendingPointerContext=false
   if(menu.value&&!menuRoot.value?.contains(event.target as Node))closeMenu()
-  if(press&&event.pointerId!==press.pointer)cancelDrag()
+  // This runs in capture before pointerStart. A new press can reuse the mouse ID.
+  if(press)cancelDrag()
   if(marquee.value&&event.pointerId!==marqueePointer)boxEnd()
 }
 function blur(){cancelDrag();boxEnd();closeMenu()}
@@ -371,10 +385,10 @@ watch(visibleIds, (ids, previous) => {
   <section class="desktop-shell" :class="{'is-moving':moving,'hide-names':showNames===false,'touch-arrange':touchArrange}" aria-label="自由桌面">
     <span class="visually-hidden" role="status">{{ announcement }}</span>
     <button v-if="touchArrange" type="button" class="finish-arrange" @click="blur();touchArrange=false">完成排布</button>
-    <div ref="surface" tabindex="-1" class="desktop-surface" @click.self="selected=[];closeMenu()" @scroll.passive="cancelDrag();boxEnd();closeMenu()" @contextmenu.self.prevent="context($event)">
+    <div ref="surface" tabindex="-1" class="desktop-surface" @click.self="selected=[];closeMenu()" @scroll.passive="cancelDrag();boxEnd();closeMenu()" @mousedown="!press && (pendingPointerContext=false)" @contextmenu.self.prevent="context($event)">
       <div class="desktop-canvas" @dblclick.self="emit('run','launchpad')" @pointerdown="boxStart" @pointermove="boxMove" @pointerup="boxEnd" @pointercancel="boxEnd" @lostpointercapture="boxEnd" @contextmenu.self.prevent="context($event)" :style="{height: renderedHeight+'px'}">
         <button v-if="!visibleItems.length" type="button" class="launcher-empty" tabindex="-1" @click="emit('finder')">桌面为空，打开 Finder</button>
-        <button v-for="{item,point} in positions" :key="item.id" type="button" class="desktop-icon" :class="{selected:selected.includes(item.id)}" :data-item-id="item.id" :style="{'--position':'translate('+point.x+'px,'+point.y+'px)'}" :aria-label="launcherLabel(item)" :aria-pressed="selected.includes(item.id)" :draggable="!compact && layout.snap && !touchArrange" @dragstart="startDockDrag($event,item)" @pointerdown="pointerStart($event,item)" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @click="activate(item,$event)" @auxclick.middle.prevent="activate(item,$event)" @auxclick.right.prevent @contextmenu.stop.prevent @keydown="keyMove($event,item.id)">
+        <button v-for="{item,point} in positions" :key="item.id" type="button" class="desktop-icon" :class="{selected:selected.includes(item.id)}" :data-item-id="item.id" :style="{'--position':'translate('+point.x+'px,'+point.y+'px)'}" :aria-label="launcherLabel(item)" :aria-pressed="selected.includes(item.id)" :draggable="!compact && layout.snap && !touchArrange" @dragstart="startDockDrag($event,item)" @pointerdown="pointerStart($event,item)" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @click="activate(item,$event)" @auxclick.middle.prevent="activate(item,$event)" @auxclick.right.prevent @contextmenu.stop.prevent="context($event,item)" @keydown="keyMove($event,item.id)">
           <span class="desktop-symbol" :class="{builtin:item.action}" :data-action="item.action" :style="{background:item.action ? undefined : item.color}">
             <span v-if="item.folder" class="mac-folder mac-folder-icon" aria-hidden="true"></span>
             <BuiltinIcon v-else-if="item.action" :item="item" :size="30" />

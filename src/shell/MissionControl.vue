@@ -316,9 +316,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 }
 .mission-control::before {
   z-index: -2;
-  inset: calc(-2.5 * var(--mission-blur));
+  /* Blur a half-size wallpaper, preserving the visible overscan and radius. */
+  inset: calc(25% - 1.25 * var(--mission-blur));
+  transform: scale(2);
   background: #34453f var(--mission-wallpaper, none) center / cover no-repeat;
-  filter: blur(var(--mission-blur)) saturate(125%);
+  filter: blur(calc(var(--mission-blur) / 2)) saturate(125%);
 }
 .mission-control::after {
   z-index: -1;
@@ -667,8 +669,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mission-space-strip { animation: mission-space-in .22s cubic-bezier(.2,.8,.2,1) both; }
-  .mission-window-card { animation: mission-window-in .22s cubic-bezier(.2,.8,.2,1) both; }
+  .mission-space-strip { animation: mission-space-in .22s cubic-bezier(.2,.8,.2,1); }
+  .mission-window-card { animation: mission-window-in .22s cubic-bezier(.2,.8,.2,1); }
   @keyframes mission-space-in { from { opacity: 0; transform: translateY(-8px); } }
   @keyframes mission-window-in { from { opacity: 0; transform: scale(1.05); } }
 }
