@@ -12,6 +12,7 @@ const ShortcutContextMenu = defineAsyncComponent(() => import('./ShortcutContext
 
 const props = defineProps<{
   items: LauncherItem[]
+  searching?: boolean
   folderShortcuts?: LauncherItem[]
   dockItemIds?: string[]
   dockDrop?: DockDropHandler
@@ -117,7 +118,7 @@ function handleWindowClick() {
 }
 
 function hasUsableIcon(item: LauncherItem) {
-  return Boolean(item.icon && failedIconUrls.value.get(item.id) !== item.icon)
+  return Boolean(item.icon && !(props.searching && /^(https?:)?\/\//i.test(item.icon)) && failedIconUrls.value.get(item.id) !== item.icon)
 }
 
 const folderShortcutIndex = computed(() => new Map((props.folderShortcuts ?? []).map(item => [item.id, item])))

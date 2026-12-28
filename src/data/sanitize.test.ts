@@ -96,9 +96,23 @@ describe('local state sanitization', () => {
   })
 
   it('keeps only supported home widget sizes and defaults older settings to standard', () => {
+    expect(Object.values(defaultPreferences.homeWidgetSizes).every(size => size === 'standard')).toBe(true)
     expect(sanitizePreferences({ homeWidgetSizes: { 'todo-summary': 'wide', 'notes-summary': 'full', 'calendar-summary': 'huge', unknown: 'wide' } }).homeWidgetSizes)
-      .toEqual({ 'todo-summary': 'wide', 'countdown-summary': 'standard', 'notes-summary': 'full', 'calendar-summary': 'standard', 'weather-summary': 'standard', 'focus-timer-summary': 'standard', 'bookmarks-summary': 'standard', 'history-summary': 'standard', 'habits-summary': 'standard', 'news-summary': 'standard', 'top-sites-summary': 'standard' })
+      .toEqual({ ...defaultPreferences.homeWidgetSizes, 'todo-summary': 'wide', 'notes-summary': 'full' })
     expect(sanitizePreferences({}).homeWidgetSizes).toEqual(defaultPreferences.homeWidgetSizes)
+  })
+
+  it('keeps the desktop clock opt-in regardless of menu bar visibility', () => {
+    expect(sanitizePreferences({ showClock: true }).homeWidgetIds).toEqual([])
+    expect(sanitizePreferences({
+      showClock: false,
+      homeWidgetIds: ['clock-summary', 'todo-summary', 'clock-summary'],
+      homeWidgetSizes: { 'clock-summary': 'huge' },
+    })).toMatchObject({
+      showClock: false,
+      homeWidgetIds: ['clock-summary', 'todo-summary'],
+      homeWidgetSizes: { 'clock-summary': 'standard' },
+    })
   })
 
   it('drops unsafe shortcuts, duplicate ids, and malformed records', () => {

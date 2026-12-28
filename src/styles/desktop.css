@@ -1,49 +1,25 @@
-.mac-shell .home-dock-icon {box-shadow:var(--mac-icon-shadow);}
-
 /* Original, CSS-rendered folder glyph, shared by Finder and free desktop.
    No external SVG, Apple image or font assets. */
 .mac-folder-icon{position:relative;display:block;width:var(--folder-size,44px);height:calc(var(--folder-size,44px)*.83);filter:drop-shadow(0 2px 2px #0002)}
 .mac-folder-icon::before,.mac-folder-icon::after{content:"";position:absolute;box-sizing:border-box}
 .mac-folder-icon::before{inset:0 2% 14%;border-radius:12% 12% 9% 9%;background:linear-gradient(180deg,#a2d9ff,#43a5e7);clip-path:polygon(0 0,40% 0,50% 19%,100% 19%,100% 100%,0 100%);border:1px solid #438ecf}
 .mac-folder-icon::after{inset:23% 0 0;border:1px solid #4294d3;border-top-color:#c3eaff;border-radius:7% 9% 10% 10%;background:linear-gradient(180deg,#92dbff 0%,#66c2fc 21%,#52b5f6 86%,#4caaf1);box-shadow:inset 0 1px 0 #fff8}
-.mac-shell .home-dock-entry::before{background:var(--mac-menu);color:var(--mac-ink);border-color:var(--mac-line);font-size:12px}
 @media(forced-colors:active){.mac-folder-icon{forced-color-adjust:none}.mac-shell .home-workspace-trigger{border-color:ButtonText}}
 
 .mac-shell .settings-content .settings-section{margin:10px 0;padding:12px 14px;border-radius:8px;box-shadow:none}
 .mac-shell .settings-content .section-heading{margin-bottom:10px}
 .mac-shell .settings-content .section-heading h3{letter-spacing:0;font-weight:600}
 
-/* Shared material recipe with distinct app identities at every icon size. */
-.mac-shell :is(.desktop-symbol,.home-dock-icon,.shortcut-icon,.spotlight-icon).builtin{
- color:var(--app-ink,#f8fafc);background:var(--app-material,linear-gradient(155deg,#82909f,#475569));border-color:var(--mac-icon-edge);box-shadow:var(--mac-icon-shadow)
-}
-.mac-shell [data-action="weather"]{--app-material:linear-gradient(160deg,#72c9f2,#1977bb 75%);--app-ink:#fff}
-.mac-shell [data-action="todos"]{--app-material:linear-gradient(165deg,#fefefe,#dbe9f9);--app-ink:#1a5ba8}
-.mac-shell [data-action="notes"]{--app-material:linear-gradient(180deg,#d9a32d 0 23%,#fff8dc 24%,#f6e9b7 100%);--app-ink:#78551b}
-.mac-shell [data-action="calendar"]{--app-material:linear-gradient(180deg,#bc3f4c 0 24%,#fff 25%,#f4e9e8 100%);--app-ink:#ad3042}
-.mac-shell [data-action="habits"]{--app-material:linear-gradient(160deg,#dff8e8,#b5e6c5);--app-ink:#176342}
-.mac-shell [data-action="focus-timer"]{--app-material:linear-gradient(155deg,#8370c8,#4c3e91);--app-ink:#fff}
-.mac-shell [data-action="countdowns"]{--app-material:linear-gradient(155deg,#ffe7d4,#f4b37b);--app-ink:#8b461c}
-.mac-shell [data-action="calculator"]{--app-material:linear-gradient(155deg,#66717e,#303945);--app-ink:#fff}
-.mac-shell [data-action="bookmarks"]{--app-material:linear-gradient(155deg,#d6f4f1,#a4dbd8);--app-ink:#14646b}
-.mac-shell [data-action="settings"]{--app-material:linear-gradient(155deg,#f0f2f4,#abb3bf);--app-ink:#3f4958}
-.mac-shell [data-action="history"]{--app-material:linear-gradient(155deg,#dfe8f6,#b9c7e4);--app-ink:#344e84}
-.mac-shell [data-action="wallpaper"]{--app-material:linear-gradient(155deg,#b0d5ee,#517ea9);--app-ink:#173d63}
-.mac-shell :is(.desktop-symbol,.home-dock-icon,.shortcut-icon,.spotlight-icon).builtin>svg{filter:drop-shadow(0 1px 0 #ffffff18)}
-@media(forced-colors:active){
- .mac-shell :is(.desktop-symbol,.home-dock-icon,.shortcut-icon,.spotlight-icon).builtin{background:Canvas;color:CanvasText;border:1px solid ButtonText;box-shadow:none}
-}
-
 .mac-shell .dock-running-dot{width:4px;height:4px;box-shadow:0 0 1px #0004}
-.mac-shell .home-dock-entry::before{border-radius:6px;box-shadow:0 5px 16px #0003}
-.mac-shell :is(.home-dock-entry,button[data-title],.menu-bar .spotlight-trigger)::before{background:color-mix(in srgb,var(--mac-menu) 92%,transparent);color:var(--mac-ink);border-color:var(--mac-line);backdrop-filter:saturate(170%) blur(18px)}
+.mac-shell .home-dock-entry::before{border-radius:6px;box-shadow:0 5px 16px #0003;font-size:var(--mac-size-label)}
+.mac-shell :is(.home-dock-entry,button[data-title],.menu-bar .spotlight-trigger)::before{background:var(--mac-menu);color:var(--mac-ink);border-color:var(--mac-line);backdrop-filter:var(--mac-menu-filter, none)}
 .mac-shell .home-dock-item{position:relative}
 .mac-shell .home-dock-item::after{content:"";position:absolute;z-index:5;top:-5px;left:50%;border:4px solid transparent;border-top-color:var(--mac-menu);opacity:0;transition:opacity 120ms ease .18s}
 .mac-shell .home-dock-entry:hover .home-dock-item::after,.mac-shell .home-dock-item:focus-visible::after{opacity:1}
 .mac-shell .home-dock.dock-menu-open .home-dock-entry::before{opacity:0!important}
 .mac-shell .home-dock.dock-menu-open .home-dock-icon{transform:none;transition:none}
-.mac-dock-context .dock-context-menu{box-sizing:border-box;width:176px;background:color-mix(in srgb,var(--mac-menu) 92%,transparent);color:var(--mac-ink);border:1px solid var(--mac-line);border-radius:var(--mac-radius-menu);padding:var(--mac-menu-padding);box-shadow:var(--mac-menu-shadow),inset 0 1px 0 var(--mac-menu-edge);backdrop-filter:saturate(170%) blur(24px);font-family:var(--mac-font)}
-.mac-dock-context .dock-context-menu button{color:inherit;border-radius:var(--mac-radius-menu-item);font-size:12px;min-height:29px}
+.mac-dock-context .dock-context-menu{box-sizing:border-box;width:176px;border-radius:var(--mac-radius-menu);padding:var(--mac-menu-padding)}
+.mac-dock-context .dock-context-menu button{color:inherit;border-radius:var(--mac-radius-menu-item);min-height:29px}
 .mac-dock-context .dock-context-menu button.danger{border-top:1px solid var(--mac-line);margin-top:3px;padding-top:8px}
 .mac-dock-context .dock-context-menu button:hover,.mac-dock-context .dock-context-menu button:focus-visible{background:var(--mac-selection);color:var(--mac-selection-ink)}
 @media(not (forced-colors:active)){
@@ -52,7 +28,7 @@
 }
 
 /* Release polish: compact desktop control rhythm, no new data behavior. */
-.mac-shell .settings-content .toggle-row{min-height:36px;border-radius:6px;color:var(--mac-ink);font-size:13px}
+.mac-shell .settings-content .toggle-row{min-height:36px;border-radius:6px;color:var(--mac-ink);font-size:var(--mac-size-body)}
 .mac-shell .settings-content .toggle-row+.toggle-row{border-top:1px solid var(--mac-line)}
 .mac-shell .settings-content .toggle-row .select-field{--select-height:28px}
 .mac-shell .settings-content .settings-section input[type=range]{accent-color:var(--mac-selection)}
@@ -69,8 +45,8 @@
 .mac-shell .ui-select:hover:not(:disabled){border-color:var(--mac-selection)}
 .mac-shell .ui-select:focus-visible{outline-color:var(--mac-selection)}
 .mac-shell :is(.window-frame,.shortcut-dialog) :is(input:not([type]),input[type=text],input[type=search],input[type=number],textarea){caret-color:var(--mac-selection)}
-.mac-shell .settings-content .range-label{margin:12px 0;gap:6px;color:var(--mac-ink);font-size:13px}
-.mac-shell :is(.theme-range output,.editor-controls output){min-width:52px;text-align:right;padding:3px 7px;background:var(--mac-toolbar);color:var(--mac-muted);border-radius:5px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}
+.mac-shell .settings-content .range-label{margin:12px 0;gap:6px;color:var(--mac-ink);font-size:var(--mac-size-body)}
+.mac-shell :is(.theme-range output,.editor-controls output){min-width:52px;text-align:right;padding:3px 7px;background:var(--mac-toolbar);color:var(--mac-muted);border-radius:5px;font-size:var(--mac-size-label);font-weight:500;font-variant-numeric:tabular-nums}
 .mac-shell :is(.range-label,.theme-range,.editor-controls) input[type=range]{height:24px;min-width:0;accent-color:var(--mac-selection);cursor:pointer}
 .mac-shell input[type=range]:disabled{cursor:default;opacity:.5}
 .mac-shell .toggle-row:has(input:disabled){cursor:default}
@@ -130,16 +106,16 @@
 /* Compact desktop forms, without reducing the editor's accessible hit areas.
    Interactive field boundaries are stronger than decorative separators. */
 .mac-shell .settings-content .settings-section{background:var(--mac-toolbar);border-color:var(--mac-line)}
-.mac-shell .settings-content .section-heading h3{font-size:14px;color:var(--mac-ink)}
-.mac-shell .settings-content .section-heading p{font-size:12px;color:var(--mac-muted);margin-top:3px}
-.mac-shell .settings-content .settings-subheading{font-size:12px;letter-spacing:0;font-weight:600;color:var(--mac-ink)}
+.mac-shell .settings-content .section-heading h3{font-size:var(--mac-size-section);color:var(--mac-ink)}
+.mac-shell .settings-content .section-heading p{font-size:var(--mac-size-label);color:var(--mac-muted);margin-top:3px}
+.mac-shell .settings-content .settings-subheading{font-size:var(--mac-size-label);letter-spacing:0;font-weight:600;color:var(--mac-ink)}
 .mac-shell .settings-content .custom-engine-form{gap:8px}
-.mac-shell .settings-content .custom-engine-form .field-label{margin:0;color:var(--mac-ink);font-size:13px}
-.mac-shell .settings-content .custom-engine-form .field-label input{font-size:13px;margin-top:5px;background:var(--mac-window)}
+.mac-shell .settings-content .custom-engine-form .field-label{margin:0;color:var(--mac-ink);font-size:var(--mac-size-body)}
+.mac-shell .settings-content .custom-engine-form .field-label input{font-size:var(--mac-size-body);margin-top:5px;background:var(--mac-window)}
 .mac-shell .settings-content .custom-engine-form .button-secondary{justify-self:start}
 .mac-shell .shortcut-editor{--editor-control-border:var(--mac-field-line);--editor-focus:var(--ui-focus);--editor-action-fill:var(--mac-selection);border-radius:var(--mac-radius-window);background:var(--mac-window);color:var(--mac-ink);box-shadow:var(--mac-shadow-active)}
 .mac-shell .shortcut-editor>header{padding:16px 20px;background:var(--mac-toolbar)}
-.mac-shell .shortcut-editor>header h2{font-size:17px;letter-spacing:0}
+.mac-shell .shortcut-editor>header h2{font-size:var(--mac-size-title);letter-spacing:0}
 .mac-shell .shortcut-editor>header button{border-radius:var(--mac-radius-control)}
 .mac-shell .shortcut-editor-body{padding:16px 20px}
 .mac-shell .shortcut-editor .shortcut-editor-footer{padding:12px 20px;background:var(--mac-toolbar)}
@@ -151,8 +127,8 @@
 .mac-shell .shortcut-editor .shortcut-appearance-fields{gap:12px}
 .mac-shell .folder-dialog:not(.folder-view-mode){padding:20px;border-radius:var(--mac-radius-window);background:var(--mac-window);box-shadow:var(--mac-shadow-active)}
 .mac-shell .folder-dialog>header{margin:0 0 12px}
-.mac-shell .folder-dialog h2{font-size:17px;letter-spacing:0}
-.mac-shell .folder-dialog:not(.folder-view-mode)>label{margin:8px 0;font-size:13px;color:var(--mac-ink)}
+.mac-shell .folder-dialog h2{font-size:var(--mac-size-title);letter-spacing:0}
+.mac-shell .folder-dialog:not(.folder-view-mode)>label{margin:8px 0;font-size:var(--mac-size-body);color:var(--mac-ink)}
 .mac-shell .folder-dialog .folder-choice-list{border-color:var(--mac-line);background:var(--mac-toolbar)}
 .mac-shell .folder-dialog .folder-choice+.folder-choice{border-color:var(--mac-line)}
 .mac-shell .folder-dialog .folder-choice{color:var(--mac-ink)!important}
@@ -204,14 +180,14 @@
 .mac-shell .tool-content .note-list-item span{color:var(--ui-muted)}
 .mac-shell .tool-content .note-list-item.active{background:var(--ui-accent-soft)}
 .mac-shell .tool-content .note-editor{padding:16px;gap:10px;background:var(--ui-surface)}
-.mac-shell .tool-content .note-title{flex:none;color:var(--ui-text);font-size:18px}
+.mac-shell .tool-content .note-title{flex:none;color:var(--ui-text);font-size:var(--mac-size-title);font-weight:600}
 .mac-shell .tool-content .note-editor textarea{min-height:80px;color:var(--ui-text);line-height:1.7}
 .mac-shell .tool-content .note-editor-footer{border-top:1px solid var(--ui-border);padding-top:8px}
 .mac-shell .tool-content .note-delete{color:var(--ui-muted)}
 .mac-shell .tool-content .note-delete:hover{color:var(--ui-danger)}
 .mac-shell .tool-content .calendar-toolbar{grid-template-columns:auto minmax(0,1fr) auto;margin-bottom:10px}
 .mac-shell .tool-content .calendar-month-nav{gap:4px;min-width:0}
-.mac-shell .tool-content .calendar-month-nav h3{color:var(--ui-text);min-width:0;font-size:14px;white-space:nowrap}
+.mac-shell .tool-content .calendar-month-nav h3{color:var(--ui-text);min-width:0;font-size:var(--mac-size-section);font-weight:600;white-space:nowrap}
 .mac-shell .tool-content :is(.calendar-weekday,.calendar-nav-button,.calendar-heading-icon){color:var(--ui-muted)}
 .mac-shell .tool-content .calendar-nav-button:hover,.mac-shell .tool-content .calendar-day:hover{background:var(--ui-hover)}
 .mac-shell .tool-content .calendar-day{color:var(--ui-text);border-radius:var(--ui-radius-control);aspect-ratio:auto;min-height:34px}
@@ -234,7 +210,7 @@
  .mac-shell .tool-content .note-editor{padding:10px}
  .mac-shell .tool-content .calendar-heading-icon{display:none}
  .mac-shell .tool-content .calendar-toolbar{grid-template-columns:auto minmax(0,1fr)}
- .mac-shell .tool-content .collection-filters button{font-size:11px;padding-inline:2px}
+ .mac-shell .tool-content .collection-filters button{font-size:var(--mac-size-caption);padding-inline:2px}
 }
 @media(pointer:coarse){
  .mac-shell .tool-content :is(.icon-action,.todo-edit-form button,.calendar-nav-button){min-width:36px;min-height:36px}
@@ -256,30 +232,127 @@
 .mac-shell .wallpaper-current-image{aspect-ratio:16/8;position:relative;isolation:isolate;background-size:cover;background-position:center;background-color:#34453f;overflow:hidden}
 .mac-shell .wallpaper-current-image::before{content:"";position:absolute;inset:0;background:rgba(0,0,0,var(--preview-shade));z-index:0}
 .mac-shell .wallpaper-current-image::after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:linear-gradient(180deg,#00000012,transparent 34%,transparent 72%,#00000024)}
-.mac-shell .wallpaper-preview-bar{position:relative;z-index:1;height:7%;background:color-mix(in srgb,var(--mac-bar) 78%,transparent);border-bottom:1px solid var(--mac-line);box-shadow:inset 0 1px 0 #ffffff24;backdrop-filter:saturate(180%) blur(8px)}
+.mac-shell .wallpaper-preview-bar{position:relative;z-index:1;height:7%;background:var(--mac-bar);border-bottom:1px solid var(--mac-line);box-shadow:inset 0 1px 0 #ffffff24;backdrop-filter:var(--mac-bar-filter, none)}
 .mac-shell .wallpaper-preview-icons{position:relative;z-index:1;display:flex;gap:3%;margin:4%}
 .mac-shell .wallpaper-preview-icons i,.mac-shell .wallpaper-preview-dock i{width:6%;aspect-ratio:1;border-radius:22%;background:#dbe9f9;box-shadow:0 1px 3px #0004}
 .mac-shell .wallpaper-preview-icons i:nth-child(2),.mac-shell .wallpaper-preview-dock i:nth-child(2){background:#f6e9b7}
 .mac-shell .wallpaper-preview-icons i:nth-child(3),.mac-shell .wallpaper-preview-dock i:nth-child(3){background:#b5e6c5}
-.mac-shell .wallpaper-preview-dock{position:absolute;z-index:1;bottom:4%;left:50%;transform:translateX(-50%);display:flex;gap:6%;justify-content:center;width:34%;padding:2%;border-radius:calc(var(--mac-radius-menu) - 2px);background:color-mix(in srgb,var(--mac-dock) 88%,transparent);border:1px solid var(--mac-dock-edge);box-shadow:0 4px 12px #0003,inset 0 1px 0 #ffffff28;backdrop-filter:saturate(180%) blur(10px)}
+.mac-shell .wallpaper-preview-dock{position:absolute;z-index:1;bottom:4%;left:50%;transform:translateX(-50%);display:flex;gap:6%;justify-content:center;width:34%;padding:2%;border-radius:calc(var(--mac-radius-menu) - 2px);background:var(--mac-dock);border:1px solid var(--mac-dock-edge);box-shadow:0 4px 12px #0003,inset 0 1px 0 #ffffff28;backdrop-filter:var(--mac-dock-filter, none)}
 .mac-shell .wallpaper-preview-dock i{width:19%}
 .mac-shell .wallpaper-preview-dock i:last-child{background:#66717e}
-.mac-shell .wallpaper-current figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;font-size:12px;color:var(--mac-ink)}
-.mac-shell .wallpaper-current figcaption span{color:var(--mac-muted);font-size:11px}
+.mac-shell .wallpaper-current figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;font-size:var(--mac-size-label);color:var(--mac-ink)}
+.mac-shell .wallpaper-current figcaption span{color:var(--mac-muted);font-size:var(--mac-size-caption)}
 .mac-shell .wallpaper-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .mac-shell .wallpaper-option{aspect-ratio:16/8;border-radius:var(--mac-radius-menu);border:2px solid var(--mac-line)}
 .mac-shell .wallpaper-option.selected{border-color:var(--mac-selection)}
-.mac-shell .wallpaper-option span{padding:9px 6px 5px;font-size:12px;background:linear-gradient(transparent,#000b)}
+.mac-shell .wallpaper-option span{padding:9px 6px 5px;font-size:var(--mac-size-label);background:linear-gradient(transparent,#000b)}
 .mac-shell .wallpaper-option:hover{transform:none;filter:brightness(1.07)}
 .mac-shell .wallpaper-option:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
 @media(forced-colors:active){.mac-shell .wallpaper-option.selected{border-color:Highlight}.mac-shell .wallpaper-option span{background:Canvas;color:CanvasText}}
+
+/* Keep opaque content behind text. Only the active toolbar needs a blur pass.
+   Settings shares one larger pane with its sidebar instead. */
+.mac-shell .window-frame[role=dialog] { font-size: var(--mac-size-body); }
+.mac-shell .window-frame.tool-window:not([data-panel="settings"]) { background: transparent; }
+.mac-shell .tool-window:not([data-panel="settings"]) .tool-content { background: var(--mac-window); }
+.mac-shell .window-frame.active:not([data-panel="settings"]) .window-title {
+  background: linear-gradient(var(--mac-glint), transparent), var(--mac-window-glass);
+  backdrop-filter: var(--mac-window-filter, none);
+  box-shadow: var(--mac-edge);
+}
+.mac-shell .window-frame .window-description { font-size: var(--mac-size-caption); }
+.mac-shell .window-frame .window-title strong { font-size: var(--mac-size-body); }
+
+/* Finder keeps its neutral base in both themes. A tinted edge distinguishes
+   the navigation pane without changing the width or scroll direction. */
+.mac-shell .finder aside {
+  background-image: linear-gradient(150deg, var(--mac-glint), transparent 48%),
+    linear-gradient(0deg, color-mix(in srgb, var(--mac-selection) 5%, transparent), transparent);
+  box-shadow: var(--mac-edge);
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.mac-shell .finder aside small {
+  font-size: var(--mac-size-caption);
+  letter-spacing: .04em;
+}
+@media (min-width: 781px), (max-height: 480px) {
+  .mac-shell .finder aside small:first-child { margin-top: 3px; }
+  .mac-shell .finder aside small:not(:first-child) { padding-top: 10px; border-top: 1px solid var(--mac-line); }
+}
+.mac-shell .finder aside button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 8px;
+  line-height: 18px;
+}
+.mac-shell .finder aside button svg {
+  margin-right: 8px;
+  vertical-align: middle;
+  color: var(--ui-accent-text);
+}
+.mac-shell .finder.active aside button.active {
+  color: var(--mac-selection-ink);
+  background: var(--mac-selection);
+  box-shadow: var(--mac-edge), 0 1px 3px #0002;
+}
+.mac-shell .finder.active aside button.active svg { color: inherit; }
+.mac-shell .finder aside button.drop-target { outline: 2px solid var(--mac-selection); outline-offset: -2px; }
+
+/* Reserve space for the current directory. Ancestors shrink first and stay
+   individually focusable in the horizontal scroller on very narrow windows. */
+.mac-shell .finder .finder-breadcrumb {
+  flex: none;
+  gap: 2px;
+  padding: 4px 9px;
+  background: linear-gradient(var(--mac-window), var(--mac-toolbar));
+  border-color: var(--mac-line);
+  font-size: var(--mac-size-label);
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+.mac-shell .finder-breadcrumb > svg { color: var(--mac-muted); opacity: .7; }
+.mac-shell .finder .finder-breadcrumb button {
+  min-width: 2.4em;
+  max-width: 14em;
+  padding: 4px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--mac-radius-control);
+  scroll-margin-inline: 6px;
+}
+.mac-shell .finder .finder-breadcrumb button:last-child {
+  flex-shrink: 0;
+  max-width: min(20em, 55%);
+  font-weight: 600;
+  color: var(--mac-ink);
+  background: var(--mac-selection-soft);
+}
+.mac-shell .finder .finder-breadcrumb button:is(:hover, :focus-visible) {
+  background: var(--bar-hover);
+  color: var(--mac-ink);
+}
+.mac-shell .finder .finder-items.list button { font-size: var(--mac-size-body); }
+.mac-shell .finder footer { font-variant-numeric: tabular-nums; }
+.mac-shell.compact .finder-breadcrumb button { min-height: 34px; }
+@media (forced-colors: active) {
+  .mac-shell .finder.active aside button.active, .mac-shell .finder .finder-breadcrumb button:last-child {
+    background: Highlight;
+    color: HighlightText;
+    outline: 1px solid Highlight;
+  }
+  .mac-shell .finder :is(aside, .finder-breadcrumb) button:focus-visible { outline: 2px dashed ButtonText; }
+}
 
 /* The settings sidebar stays in the window. Each pane owns its scroll position. */
 .mac-shell .window-frame[data-panel="settings"] {
   --settings-sidebar: 192px;
   container: settings-window / inline-size;
-  background: color-mix(in srgb, var(--mac-sidebar) 80%, transparent);
-  backdrop-filter: blur(40px) saturate(150%);
+  background: var(--mac-window-glass);
+  backdrop-filter: var(--mac-window-filter, none);
 }
 .mac-shell .window-frame[data-panel="settings"] .window-title {
   flex: none;
@@ -287,7 +360,7 @@
   padding-inline: 18px 12px;
   background: linear-gradient(to right, transparent calc(var(--settings-sidebar) - 1px), var(--mac-line) calc(var(--settings-sidebar) - 1px) var(--settings-sidebar), var(--mac-window) var(--settings-sidebar));
 }
-.mac-shell .window-frame[data-panel="settings"] .window-title strong { font-size: 14px; }
+.mac-shell .window-frame[data-panel="settings"] .window-title strong { font-size: var(--mac-size-panel); }
 .mac-shell .window-frame[data-panel="settings"] .tool-content { overflow: hidden; }
 .settings-content {
   display: grid;
@@ -320,7 +393,7 @@
   border-radius: 7px;
   background: transparent;
   padding: 5px 9px;
-  font: 500 13px var(--mac-font);
+  font: 500 var(--mac-size-body) var(--mac-font);
   color: inherit;
   text-align: left;
   cursor: default;
@@ -350,13 +423,25 @@
 }
 .settings-group > h2 {
   margin: 0 0 16px;
-  font-size: 20px;
-  font-weight: 650;
+  font-size: var(--mac-size-display);
+  font-weight: 600;
   letter-spacing: -.025em;
 }
 .mac-shell .settings-group .settings-section { padding: 15px 16px; border-radius: 11px; }
 .mac-shell .settings-group .toggle-row { gap: 12px; }
 .settings-group .toggle-row .select-field { max-width: 60%; }
+.settings-group table { width: 100%; border-spacing: 0; font-size: var(--mac-size-body); }
+.settings-group caption { padding: 4px 0 8px; text-align: left; font-weight: 600; }
+.settings-group th { text-align: left; font-weight: 400; }
+.settings-group td { text-align: right; padding: 6px 0 6px 8px; }
+.settings-group kbd {
+  display: inline-block;
+  font: 500 var(--mac-size-label)/1.5 var(--mac-font);
+  background: var(--mac-window);
+  border: 1px solid var(--mac-line);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
 .settings-group .wallpaper-note, .settings-group .backup-description { color: var(--mac-muted); }
 .settings-content .settings-group :is(input, select, textarea) { min-width: 0; max-width: 100%; }
 .mac-shell .tool-content :is(.browser-bookmarks-content,.browser-history-content) {
@@ -389,7 +474,7 @@
   .settings-nav-button { gap: 5px; padding: 5px 8px; }
   .settings-nav-button svg { width: 20px; height: 20px; }
   .settings-group { padding: 14px 10px; }
-  .settings-group > h2 { font-size: 17px; margin: 0 4px 10px; }
+  .settings-group > h2 { font-size: var(--mac-size-title); margin: 0 4px 10px; }
   .mac-shell .settings-group .settings-section { padding: 12px; }
   .settings-group .home-widget-presets { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
 }
@@ -412,9 +497,9 @@
   box-shadow: var(--mac-shadow-active);
   font-family: var(--mac-font);
 }
-.mac-shell :is(.confirm-dialog, .backup-dialog) { padding: 22px; font-size: 13px; }
-.mac-shell :is(.confirm-dialog, .backup-dialog) h2 { font-size: 17px; }
-.mac-shell :is(.confirm-dialog, .backup-dialog) p { color: var(--mac-muted); font-size: 13px; }
+.mac-shell :is(.confirm-dialog, .backup-dialog) { padding: 22px; font-size: var(--mac-size-body); }
+.mac-shell :is(.confirm-dialog, .backup-dialog) h2 { font-size: var(--mac-size-title); }
+.mac-shell :is(.confirm-dialog, .backup-dialog) p { color: var(--mac-muted); font-size: var(--mac-size-body); }
 .mac-shell .shortcut-dialog footer { flex-wrap: wrap; }
 @media (prefers-reduced-motion: no-preference) {
   .mac-shell :is(.overlay-enter-from,.overlay-leave-to) > .shortcut-dialog { transform: translateY(-12px) scale(.99); }
@@ -436,7 +521,7 @@
   display: grid;
   justify-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--mac-size-label);
   cursor: pointer;
 }
 .appearance-picker input { position: absolute; width: 1px; height: 1px; opacity: 0; }

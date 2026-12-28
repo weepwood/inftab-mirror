@@ -47,6 +47,20 @@ it('migrates explicit Dock auto-hide values and retains target value for omitted
   expect(planConfigMigration(snapshot('local', { dockAutoHide: false }), snapshot('remote', { dockAutoHide: true }), ['layout']).preferences.dockAutoHide).toBe(false)
 })
 
+it('migrates the desktop clock and the menu bar clock in separate groups', () => {
+  const local = snapshot('local', { showClock: false })
+  const source = snapshot('source', {
+    showClock: true, homeWidgetIds: ['clock-summary'],
+    homeWidgetSizes: { ...defaultPreferences.homeWidgetSizes, 'clock-summary': 'wide' },
+  })
+  expect(planConfigMigration(local, source, ['widgets']).preferences).toMatchObject({
+    showClock: false, homeWidgetIds: ['clock-summary'], homeWidgetSizes: { 'clock-summary': 'wide' },
+  })
+  expect(planConfigMigration(local, source, ['layout']).preferences).toMatchObject({
+    showClock: true, homeWidgetIds: [], homeWidgetSizes: { 'clock-summary': 'standard' },
+  })
+})
+
 it('keeps unselected layout, theme, notes and todos while entry migration survives backup refresh', () => {
   const current = snapshot('local', { dockAutoHide: true, columns: 4, themePalette: 'indigo' })
   const source = snapshot('remote', { dockAutoHide: false, columns: 9, themePalette: 'sand' })

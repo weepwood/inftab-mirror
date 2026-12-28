@@ -1,7 +1,9 @@
-<script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+<script lang="ts">
+import { computed, ref } from 'vue'
 
+// The menu bar and desktop share one minute boundary and one set of listeners.
 const now = ref(new Date())
+let activeClocks = 0
 let timer: number | undefined
 const time = computed(() => new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
@@ -16,16 +18,26 @@ const date = computed(() => new Intl.DateTimeFormat('zh-CN', {
 
 function refresh() {
   now.value = new Date()
+  window.clearTimeout(timer)
+  timer = window.setTimeout(refresh, 60_000 - now.value.getTime() % 60_000)
 }
+</script>
 
-onMounted(() => {
+<script setup lang="ts">
+import { onBeforeMount, onBeforeUnmount } from 'vue'
+
+onBeforeMount(() => {
+  activeClocks++
+  if (activeClocks > 1) return
   refresh()
-  timer = window.setInterval(refresh, 30_000)
   window.addEventListener('focus', refresh)
   document.addEventListener('visibilitychange', refresh)
 })
 onBeforeUnmount(() => {
-  if (timer !== undefined) window.clearInterval(timer)
+  activeClocks--
+  if (activeClocks > 0) return
+  window.clearTimeout(timer)
+  timer = undefined
   window.removeEventListener('focus', refresh)
   document.removeEventListener('visibilitychange', refresh)
 })

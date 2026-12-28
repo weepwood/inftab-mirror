@@ -66,6 +66,30 @@ describe('SettingsPanel theme preference', () => {
   })
 })
 
+it.each([
+  ['MacIntel', '⌘', '⇧⌘', '⌃↑', '⌥'],
+  ['Win32', 'Ctrl+', 'Ctrl+Shift+', 'Ctrl+↑', 'Alt+'],
+  ['Linux x86_64', 'Ctrl+', 'Ctrl+Shift+', 'Ctrl+↑', 'Alt+'],
+])('shows grouped keyboard shortcuts for %s without updating preferences', async (platform, mod, shifted, controlUp, alt) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  wrapper = mount(SettingsPanel, { props: { preferences: { ...defaultPreferences } } })
+  await wrapper.get('[data-section=keyboard]').trigger('click')
+  const pane = wrapper.get('[data-group=keyboard]')
+  expect(pane.findAll('caption').map(node => node.text())).toEqual([
+    '全局', '搜索与导航', '桌面、Launchpad 与 Dock', '桌面与 Finder', 'Finder',
+  ])
+  const keys = Object.fromEntries(pane.findAll('tr').map(row => [row.get('th').text(), row.get('kbd').text()]))
+  expect(keys).toMatchObject({
+    Spotlight: mod + 'K / ' + shifted + 'P', 查找快捷入口: mod + 'F', 聚焦搜索栏或本地查找: '/',
+    Launchpad: 'F4 / ' + shifted + 'L', 'Mission Control': 'F3 / ' + controlUp, 关闭或取消: 'Esc',
+    桌面移动图标: alt + '方向键', 'Launchpad 与 Dock 排序': 'Shift+← / Shift+→', 操作菜单: 'Shift+F10 / 菜单键',
+    全选: mod + 'A', 剪切: mod + 'X', 复制: mod + 'C', 粘贴: mod + 'V', 撤销: mod + 'Z', 重做: shifted + 'Z / ' + mod + 'Y',
+  })
+  expect(pane.text()).not.toContain(mod === '⌘' ? 'Ctrl+' : '⌘')
+  expect(wrapper.get('[data-group=search]').text()).toContain(mod + 'K')
+  expect(wrapper.emitted('update')).toBeUndefined()
+})
+
 describe('SettingsPanel built-in launcher visibility', () => {
   it('emits a hidden panel preference while keeping settings available', async () => {
     wrapper = mount(SettingsPanel, { props: { preferences: { ...defaultPreferences } } })

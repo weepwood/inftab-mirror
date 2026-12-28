@@ -3,17 +3,21 @@ import { computed, nextTick, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Search } from '@lucide/vue'
 import { navigateMenu } from '../components/menuNavigation'
 import type { Preferences } from '../types'
-import { useCompactShell } from './shellState'
+import type { WindowView } from '../desktop/windowManager'
+import WindowMenu from './WindowMenu.vue'
+import { primaryModifier, useCompactShell } from './shellState'
 
-const props = defineProps<{ preferences: Preferences; blocked: boolean; launchpad: boolean }>()
-const emit = defineEmits<{ run: [id: string]; update: [patch: Partial<Preferences>] }>()
+const props = defineProps<{ preferences: Preferences; blocked: boolean; launchpad: boolean; view?: WindowView }>()
+const emit = defineEmits<{ run: [id: string]; activate: [id: number]; update: [patch: Partial<Preferences>] }>()
+const application = computed(() => props.launchpad ? 'Launchpad' : props.view?.name)
 const root = ref<HTMLElement>()
 const active = ref('')
 const compact = useCompactShell()
+const mod = primaryModifier()
 const menus = {
   Inftab: [['panel:settings', '系统设置…'], ['layout', '布局与小组件…'], ['minimal', '进入极简模式']],
   文件: [['desktop:finder', '打开 Finder'], ['add', '新建快捷入口'], ['desktop:folder', '新建文件夹']],
-  显示: [['launchpad', 'Launchpad', 'F4'], ['find', '查找快捷入口', '⌘F'], ['spotlight', 'Spotlight', '⌘K'], ['web', '网页搜索'], ['home', '回到首页']],
+  显示: [['launchpad', 'Launchpad', 'F4'], ['find', '查找快捷入口', mod + 'F'], ['spotlight', 'Spotlight', mod + 'K'], ['web', '网页搜索'], ['home', '回到首页']],
   窗口: [['desktop:overview', 'Mission Control', 'F3'], ['desktop:finder', 'Finder']],
 }
 const groups = computed<Record<string, string[][]>>(() => compact.value
@@ -71,17 +75,22 @@ onBeforeUnmount(() => {
     <nav class="desktop-menus" aria-label="桌面功能菜单">
       <div v-for="(items, label) in groups" :key="label" class="menu-anchor"
         @mouseenter="labels.includes(active) && active !== label && open(label)">
-        <button :data-menu="label" aria-haspopup="menu" :aria-expanded="active === label" @click="toggle(label)">{{ label }}</button>
+        <button :data-menu="label" aria-haspopup="menu" :aria-expanded="active === label" @click="toggle(label)"
+          :aria-label="label === 'Inftab' ? label : undefined" :aria-describedby="label === 'Inftab' && application ? 'active-app' : undefined">
+          <strong v-if="label === 'Inftab' && application" id="active-app" class="active-app">{{ application }}</strong>
+          <template v-else>{{ label }}</template>
+        </button>
         <div v-if="active === label" class="desktop-dropdown" role="menu" :aria-label="label + '菜单'" @keydown="navigateMenu">
           <button v-for="[id, title, key] in items" :key="id" role="menuitem" @click="run(id!)">
             {{ id === 'launchpad' && launchpad ? '显示桌面' : title }}<kbd v-if="key">{{ key }}</kbd>
           </button>
+          <WindowMenu v-if="label === '窗口' || label === '更多'" :windows="view?.windows" @activate="close(true); emit('activate', $event)" />
           <small v-if="label === 'Inftab'">渝ICP备15002199号-1</small>
         </div>
       </div>
     </nav>
     <slot />
-    <button class="spotlight-trigger" aria-label="打开 Spotlight" data-title="Spotlight (⌘K)" @click="run('spotlight')"><Search :size="16" /></button>
+    <button class="spotlight-trigger" aria-label="打开 Spotlight" :data-title="'Spotlight (' + mod + 'K)'" @click="run('spotlight')"><Search :size="16" /></button>
     <div class="menu-anchor">
       <button data-menu="控制中心" aria-label="控制中心" aria-haspopup="menu" :aria-expanded="active === '控制中心'" @click="toggle('控制中心')"><i class="control-symbol" /></button>
       <div v-if="active === '控制中心'" class="desktop-dropdown control-center" role="menu" aria-label="控制中心" @keydown="navigateMenu">

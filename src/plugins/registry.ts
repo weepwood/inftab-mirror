@@ -3,7 +3,7 @@ import type { WorkspaceTools } from '../data/workspaceTools'
 import type { WorkspaceBackup } from '../data/backup'
 import type { BookmarkShortcutCandidate, BookmarkShortcutImportResult, CountdownItem, CustomSearchEngine, Habit, Note, Preferences, TodoItem } from '../types'
 import type { FocusTimerState } from '../data/focusTimer'
-import type { PanelId } from './ids'
+import { panelApps, type PanelId } from './routes'
 import { lazyPluginComponent } from './asyncComponent'
 
 export type { PanelId } from './ids'
@@ -157,7 +157,7 @@ export const panelPlugins = {
       availableShortcutSlots: context.availableShortcutSlots,
       openInNewTab: context.preferences.openBookmarksInNewTab,
     }),
-    title: '浏览器书签',
+    title: panelApps.bookmarks.name,
     description: '查看当前浏览器中保存的书签',
     component: lazyPanel(() => import('../components/BookmarksPanel.vue')),
     props: (context) => ({ availableSlots: context.availableShortcutSlots, importBookmarks: context.importBookmarks, openInNewTab: context.openInNewTab }),
@@ -165,7 +165,7 @@ export const panelPlugins = {
   },
   history: {
     context: (context) => ({ openInNewTab: context.preferences.openHistoryInNewTab }),
-    title: '浏览历史',
+    title: panelApps.history.name,
     description: '搜索当前浏览器的访问记录',
     component: lazyPanel(() => import('../components/HistoryPanel.vue')),
     props: (context) => ({ openInNewTab: context.openInNewTab }),
@@ -173,7 +173,7 @@ export const panelPlugins = {
   },
   calculator: {
     context: () => ({}),
-    title: '计算器',
+    title: panelApps.calculator.name,
     description: '离线进行四则运算',
     component: lazyPanel(() => import('../components/CalculatorPanel.vue')),
     props: (_context) => ({}),
@@ -181,7 +181,7 @@ export const panelPlugins = {
   },
   calendar: {
     context: () => ({}),
-    title: '日历',
+    title: panelApps.calendar.name,
     description: '查看日期和星期',
     component: lazyPanel(() => import('../components/CalendarPanel.vue')),
     props: (_context) => ({}),
@@ -202,7 +202,7 @@ export const panelPlugins = {
       addCustomSearchEngine: context.addCustomSearchEngine,
       removeCustomSearchEngine: context.removeCustomSearchEngine,
     }),
-    title: '系统设置',
+    title: panelApps.settings.name,
     description: '按自己的习惯调整新标签页',
     component: lazyPanel(() => import('../components/SettingsPanel.vue')),
     props: (context) => ({ preferences: context.preferences, exportError: context.backupExportError, customEngines: context.customSearchEngines, ...(context.workspaceTools ? { workspaceTools: context.workspaceTools } : {}) }),
@@ -226,7 +226,7 @@ export const panelPlugins = {
       removeTodo: context.removeTodo,
       clearCompletedTodos: context.clearCompletedTodos,
     }),
-    title: '待办事项',
+    title: panelApps.todos.name,
     description: '内容会自动保存在本地',
     component: lazyPanel(() => import('../components/TodoPanel.vue')),
     props: (context) => ({ items: context.todos }),
@@ -246,7 +246,7 @@ export const panelPlugins = {
       toggleHabitToday: context.toggleHabitToday,
       removeHabit: context.removeHabit,
     }),
-    title: '习惯打卡',
+    title: panelApps.habits.name,
     description: '记录每天坚持的小习惯',
     component: lazyPanel(() => import('../components/HabitsPanel.vue')),
     props: (context) => ({ items: context.habits }),
@@ -265,7 +265,7 @@ export const panelPlugins = {
       resetFocusTimer: context.resetFocusTimer,
       setFocusDuration: context.setFocusDuration,
     }),
-    title: '专注计时',
+    title: panelApps['focus-timer'].name,
     description: '专注一段时间，再给自己片刻休息',
     component: lazyPanel(() => import('../components/FocusTimerPanel.vue')),
     props: (context) => ({ state: context.focusTimer }),
@@ -285,7 +285,7 @@ export const panelPlugins = {
       updateNote: context.updateNote,
       removeNote: context.removeNote,
     }),
-    title: '笔记',
+    title: panelApps.notes.name,
     description: '内容会自动保存在本地',
     component: lazyPanel(() => import('../components/NotesPanel.vue')),
     props: (context) => ({ notes: context.notes, activeId: context.activeNoteId }),
@@ -303,7 +303,7 @@ export const panelPlugins = {
       updateCountdown: context.updateCountdown,
       removeCountdown: context.removeCountdown,
     }),
-    title: '纪念日与倒计时',
+    title: panelApps.countdowns.name,
     description: '内容会自动保存在本地',
     component: lazyPanel(() => import('../components/CountdownPanel.vue')),
     props: (context) => ({ items: context.countdowns }),
@@ -315,7 +315,7 @@ export const panelPlugins = {
   },
   weather: {
     context: (context) => ({ weatherCity: context.weatherCity, updateWeatherCity: context.updateWeatherCity }),
-    title: '天气',
+    title: panelApps.weather.name,
     description: '内容会自动保存在本地',
     component: lazyPanel(() => import('../components/WeatherPanel.vue')),
     props: (context) => ({ city: context.weatherCity }),

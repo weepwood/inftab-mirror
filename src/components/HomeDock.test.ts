@@ -4,6 +4,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LauncherItem } from '../types'
 import HomeDock from './HomeDock.vue'
+import { emptyWindows, openWindow, updateWindow, windowView } from '../desktop/windowManager'
 import { applyDockDrop } from '../data/dockDrop'
 
 let wrapper: VueWrapper | undefined
@@ -131,6 +132,163 @@ describe('HomeDock context menu', () => {
     await wrapper.get('[data-dock-item-id="weather"]').trigger('contextmenu')
 
     expect(document.body.querySelector('.dock-context-theme.theme-dark .dock-context-menu')).not.toBeNull()
+  })
+})
+
+describe('Dock folder grid', () => {
+  function folder(id: string): LauncherItem {
+    const data = { id, title: id, color: '#3567aa', mark: 'F', shortcutIds: [] }
+    return { ...data, folder: data }
+  }
+  const root = folder('项目')
+  function setup(entries: LauncherItem[] = []) {
+    wrapper = mount(HomeDock, { attachTo: document.body, props: {
+      items: [root, item], darkTheme: true, autoHide: true,
+      folderItems: current => current.id === root.id ? entries : [],
+    } })
+    return wrapper.get<HTMLButtonElement>('[data-dock-item-id="项目"]')
+  }
+  const menu = () => document.querySelector<HTMLElement>('.dock-folder')!
+  const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+
+  it('anchors an empty folder to its slot and keeps the usual right-click actions separate', async () => {
+    const pin = setup()
+    vi.spyOn(pin.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(270, 490, 44, 44))
+    await pin.trigger('click')
+    await nextTick()
+    expect(wrapper!.emitted('open')).toBeUndefined()
+    expect(pin.attributes('aria-expanded')).toBe('true')
+    expect(menu().closest('.theme-dark')).not.toBeNull()
+    expect(menu().style.getPropertyValue('--dock-x')).toBe('292px')
+    expect(menu().style.getPropertyValue('--dock-y')).toBe('480px')
+    expect(menu().textContent).toContain('空文件夹')
+    expect(document.activeElement?.textContent).toBe('在 Finder 中打开')
+    expect(press('Escape')).toBe(false)
+    await nextTick()
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(pin.element)
+    expect(pin.attributes('aria-expanded')).toBe('false')
+    await pin.trigger('click')
+    await pin.trigger('click')
+    expect(menu()).toBeNull()
+    await pin.trigger('contextmenu')
+    expect(menu()).toBeNull()
+    expect(document.querySelector('.dock-context-menu .danger')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('.dock-context-menu button')!.click()
+    expect(wrapper!.emitted('open')).toEqual([[root, undefined]])
+  })
+
+  it('uses the rendered column count, restores the parent selection and reaches Finder by keyboard', async () => {
+    const pin = setup(['A', 'B', 'C', 'D', 'E', 'F', 'G'].map(folder))
+    await pin.trigger('keydown', { key: 'ArrowDown' })
+    await nextTick()
+    menu().querySelector<HTMLElement>('.dock-grid')!.style.gridTemplateColumns = '84px 84px 84px'
+    expect(document.activeElement?.textContent).toBe('A')
+    press('ArrowDown')
+    expect(document.activeElement?.textContent).toBe('D')
+    press('ArrowRight')
+    expect(document.activeElement?.textContent).toBe('E')
+    press('ArrowUp')
+    expect(document.activeElement?.textContent).toBe('B')
+    press('ArrowLeft')
+    expect(document.activeElement?.textContent).toBe('A')
+    press('End')
+    expect(document.activeElement?.textContent).toBe('在 Finder 中打开')
+    press('Home')
+    press('ArrowRight')
+    const enter = async () => {
+      const button = document.activeElement as HTMLButtonElement
+      button.click()
+      await nextTick()
+      await nextTick()
+      expect(menu().getAttribute('aria-label')).toBe('B')
+      expect(document.activeElement?.textContent).toBe('返回上一级')
+      expect(pin.attributes('aria-expanded')).toBe('true')
+    }
+    await enter()
+    press('Backspace')
+    await nextTick()
+    await nextTick()
+    expect(document.activeElement?.textContent).toBe('B')
+    await enter()
+    press('End')
+    const finder = document.activeElement as HTMLButtonElement
+    finder.click()
+    expect(wrapper!.emitted('open')?.[0]?.[0]).toMatchObject({ id: 'B' })
+    expect(document.activeElement).toBe(pin.element)
+  })
+
+  it('keeps all 500 shortcuts accessible without loading remote artwork and forwards middle clicks', async () => {
+    const links = Array.from({ length: 500 }, (_, i) => {
+      const shortcut = { id: String(i), title: '网站' + i, url: 'https://example.test/', mark: 'S', color: '#3567aa' }
+      return { ...shortcut, shortcut, icon: i ? 'https://icons.example/test' : '/local.png' }
+    })
+    const pin = setup(links)
+    await pin.trigger('click')
+    const cells = menu().querySelectorAll<HTMLButtonElement>('.dock-grid button')
+    expect(cells).toHaveLength(500)
+    expect(menu().querySelectorAll('img')).toHaveLength(1)
+    const image = menu().querySelector('img')!
+    expect(image.draggable).toBe(false)
+    image.dispatchEvent(new Event('error'))
+    await nextTick()
+    expect(cells[0]!.textContent).toContain('S')
+    const event = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+    cells[499]!.dispatchEvent(event)
+    await nextTick()
+    expect(wrapper!.emitted('open')).toEqual([[links[499], event]])
+    expect(menu()).toBeNull()
+  })
+
+  it('dismisses on outside input, scrolling the Dock, blocking or losing the pin', async () => {
+    const pin = setup()
+    await pin.trigger('click')
+    await nextTick()
+    const focused = document.activeElement as HTMLElement
+    focused.blur()
+    await nextTick()
+    expect(document.activeElement).toBe(focused)
+    document.body.click()
+    await nextTick()
+    expect(menu()).toBeNull()
+    await pin.trigger('click')
+    await wrapper!.get('.home-dock-track').trigger('scroll')
+    expect(menu()).toBeNull()
+    await pin.trigger('click')
+    await wrapper!.setProps({ blocked: true })
+    expect(menu()).toBeNull()
+    await wrapper!.setProps({ blocked: false })
+    await pin.trigger('click')
+    await wrapper!.setProps({ items: [item] })
+    expect(menu()).toBeNull()
+    expect(wrapper!.emitted('open')).toBeUndefined()
+  })
+
+  it('disambiguates a swipe, a tap and a native pin drag including the trailing click', async () => {
+    const pin = setup()
+    beginTouchGesture()
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1 }))
+    pin.element.dispatchEvent(touchClick(1))
+    await nextTick()
+    expect(menu()).toBeNull()
+    pin.element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', button: 0 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 2 }))
+    pin.element.dispatchEvent(touchClick(2))
+    await nextTick()
+    expect(menu()).not.toBeNull()
+    await pin.trigger('dragstart')
+    expect(menu()).toBeNull()
+    await wrapper!.get('.home-dock-track').trigger('drop')
+    await pin.trigger('dragend')
+    pin.element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    await nextTick()
+    expect(menu()).toBeNull()
+    expect(wrapper!.emitted('reorder')).toEqual([[root.id, undefined, false]])
+    expect(wrapper!.emitted('open')).toBeUndefined()
+    await pin.trigger('pointerdown')
+    pin.element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    await nextTick()
+    expect(menu()).not.toBeNull()
   })
 })
 
@@ -359,4 +517,59 @@ it('keeps both system entries outside the 24-pin list, with their own context ac
   menu.querySelector('button')!.click()
   expect(wrapper.emitted('run')).toEqual([['desktop:finder']])
   expect(wrapper.emitted('remove')).toBeUndefined()
+})
+
+describe('application actions in the Dock', () => {
+  const spaces = [{ id: 'home', name: '主页', itemIds: [] }, { id: 'work', name: '工作', itemIds: [] }]
+  const state = openWindow(openWindow(emptyWindows(), { workspaceId: 'work' }), { workspaceId: 'home', panelId: 'weather' })
+  const view = windowView(updateWindow(state, 1, { minimized: true }), 'home', spaces)
+  const menu = () => document.querySelector<HTMLElement>('.dock-context-menu')!
+  const actions = () => Array.from(menu().querySelectorAll('button'))
+
+  it('uses global pin capacity, skips the disabled action and restores keyboard focus', async () => {
+    const pinned = Array.from({ length: 24 }, (_, i) => 'other-' + i)
+    const dockDrop = vi.fn((id: string) => applyDockDrop(pinned.slice(1), id))
+    const launcherById = new Map([[item.id, item]])
+    wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [], pinned, view, dockDrop, launcherById } })
+    const button = wrapper.get<HTMLButtonElement>('[data-window="2"]')
+    await button.trigger('keydown', { key: 'F10', shiftKey: true })
+    await nextTick()
+    expect(document.activeElement?.textContent).toBe('显示窗口')
+    const disabled = actions().find(b => b.textContent === 'Dock 已满')!
+    expect(disabled.disabled).toBe(true)
+    disabled.click()
+    expect(dockDrop).not.toHaveBeenCalled()
+    expect(wrapper.emitted('remove')).toBeUndefined()
+    expect(menu().querySelector('[aria-current]')?.textContent).toContain('天气')
+    menu().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    menu().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement?.textContent).toBe('显示全部窗口')
+    menu().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(document.activeElement).toBe(button.element)
+    expect(menu()).toBeNull()
+    await wrapper.setProps({ pinned: pinned.slice(1) })
+    await button.trigger('contextmenu')
+    actions().find(b => b.textContent === '固定到 Dock')!.click()
+    await nextTick()
+    expect(dockDrop).toHaveBeenCalledWith('weather', undefined, false)
+    expect(wrapper.get('[role=status]').text()).toContain('已将天气固定到 Dock')
+    expect(menu()).toBeNull()
+  })
+
+  it('never interprets a minimized Finder window or a numeric shortcut ID as a tool pin', async () => {
+    const shortcut = { id: '1', title: '链接', url: 'https://example.test/', color: '#fff', mark: 'L' }
+    wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [{ ...shortcut, shortcut }], view } })
+    await wrapper.get('[data-window="1"]').trigger('contextmenu')
+    expect(menu().textContent).toContain('已最小化 · 工作')
+    expect(menu().textContent).not.toContain('Dock')
+    actions().find(b => b.textContent === '退出')!.click()
+    await nextTick()
+    expect(wrapper.emitted('quit')).toEqual([['finder']])
+    await wrapper.get('[data-dock-item-id="1"]').trigger('contextmenu')
+    expect(actions().map(b => b.textContent?.trim())).toEqual(['打开', '从 Dock 移除'])
+    expect(menu().querySelector('.window-menu-item')).toBeNull()
+    await wrapper.setProps({ blocked: true })
+    expect(menu()).toBeNull()
+  })
 })

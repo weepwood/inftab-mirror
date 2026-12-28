@@ -15,12 +15,12 @@ const surfaceChunks = new Map([
 
 // The app and its async wrappers use setup exclusively.
 const features = { optionsAPI: false }
-const lazyForms = /\/src\/components\/\w+(?:Panel|Editor|Dialog)\.vue$/
+const lazyForms = /\/src\/(?:components\/\w+(?:Panel|Editor|Dialog)|shell\/Spotlight|desktop\/FinderWindow)\.vue$/
 
 export default defineConfig(({ command }) => ({
   base: './',
-  // Inline static template data only in lazy forms. Keep hoisting on desktop,
-  // in windows and widgets. The default plugin handles all SFC subrequests.
+  // Inline static template data in lazy forms and search views. Keep hoisting on
+  // the desktop, window frames and widgets. The default plugin handles SFC subrequests.
   plugins: command === 'build' ? [
     vue({ features, exclude: lazyForms }),
     vue({ features, include: lazyForms, exclude: /\?vue\b/, template: { compilerOptions: { hoistStatic: false } } }),
@@ -56,8 +56,8 @@ export default defineConfig(({ command }) => ({
               priority: 10,
               includeDependenciesRecursively: false,
             },
-            // These three surfaces mount together, independently of the grid and windows.
-            { name: 'mac-shell', test: /\/src\/(?:desktop\/DesktopShell|shell\/MenuBar|components\/HomeDock)\.vue|\/src\/components\/menuNavigation\.ts/, includeDependenciesRecursively: false },
+            // The menu bar includes its local popovers, independent of the grid and windows.
+            { name: 'mac-shell', test: /\/src\/(?:desktop\/DesktopShell|shell\/(?:MenuBar|WindowMenu|NotificationCenter)|components\/HomeDock)\.vue|\/src\/components\/menuNavigation\.ts/, includeDependenciesRecursively: false },
             { name: 'desktop-transactions', test: /\/src\/(?:shell\/DesktopRecovery\.vue|desktop\/transactionIntent\.ts)/, includeDependenciesRecursively: false },
             // The daily IndexedDB check runs on the desktop without opening settings.
             { name: 'backup-history', test: /\/src\/data\/backupHistory\.ts$/, includeDependenciesRecursively: false },

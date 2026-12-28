@@ -10,9 +10,9 @@
 
 ## 新增工具面板
 
-1. 在 `src/plugins/ids.ts` 的 `availablePanelIds` 中加入稳定、唯一的 ID。
-2. 在 `src/plugins/registry.ts` 的 `panelPlugins` 中新增同 ID 的定义，提供最小 `context` 适配器、标题、说明、异步组件、属性适配器和事件适配器。通过文件内的 `lazyPanel(() => import('…'))` 注册面板；它调用 `src/plugins/asyncComponent.ts` 的 `lazyPluginComponent`，统一提供加载状态、失败提示和重试。不要把面板组件静态引入首页，也不要绕过该包装器。
-3. 如果面板由内置快捷入口打开，在 `src/data/defaults.ts` 为入口设置 `action`，并在 `launcherPanelRoutes` 加入路由。路由只能指向已登记的面板。
+1. 在 `src/plugins/routes.ts` 的 `panelApps` 中登记稳定、唯一的 ID、入口短标题、标记、搜索别名和可选的窗口全名、图标及颜色。`availablePanelIds`、默认入口和同名面板路由由此生成。保持已有入口顺序及 `wallpaper`、`wallpapers` 的历史映射。
+2. 在 `src/plugins/registry.ts` 的 `panelPlugins` 中新增同 ID 的定义，提供最小 `context` 适配器、来自 `panelApps` 的标题、说明、异步组件、属性适配器和事件适配器。通过文件内的 `lazyPanel(() => import('…'))` 注册面板，统一提供加载状态、失败提示和重试。不要把面板组件静态引入首页。
+3. 在 `src/components/launcherIcons.ts` 补充图标，并在 `src/data/commands.ts` 的 `panels` 中指定 Spotlight 展示顺序。保留用户的 Dock 固定项、隐藏项与排序。
 4. 只通过 `PanelPluginContext` 暴露面板需要的操作；避免让页面组件直接依赖 `App.vue` 内部状态。
 5. 在 `src/plugins/registry.test.ts` 覆盖 ID、路由、元数据和事件适配器，并为模块自身的数据处理和完整用户流程添加测试。
 

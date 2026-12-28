@@ -6,7 +6,8 @@ import { trapOverlayTab, isComposingKey } from '../composables/overlayFocus'
 import { navigateMenu } from '../components/menuNavigation'
 import { launcherIcons } from '../components/launcherIcons'
 import { defaultHomeWorkspaceId, maxHomeWorkspaceNameLength, maxHomeWorkspaces, type HomeWorkspace } from '../data/homeWorkspaces'
-import type { DesktopWindow } from '../desktop/windowManager'
+import type { WindowView } from '../desktop/windowManager'
+import { appName } from '../plugins/routes'
 import type { LauncherItem } from '../types'
 
 export interface MissionControlPreview {
@@ -20,8 +21,8 @@ const props = defineProps<{
   saveSpace: (id: string, name: string) => boolean
   workspaces: HomeWorkspace[]
   activeId: string
-  windows: DesktopWindow[]
-  activeWindow?: number
+  windows: WindowView['windows']
+  filteredApp?: boolean
   items?: LauncherItem[]
   previews?: Record<string, MissionControlPreview[]>
   wallpaper?: string
@@ -196,13 +197,6 @@ function onKeydown(event: KeyboardEvent) {
     if (!event.repeat) emit('close')
   }
 }
-function iconFor(window: DesktopWindow) {
-  return window.panelId ? launcherIcons[window.panelId] ?? Folder : Folder
-}
-function titleFor(window: DesktopWindow) {
-  if (window.title && window.title !== window.panelId) return window.title
-  return window.panelId ? String(window.panelId) : 'Finder'
-}
 function previewFor(space: HomeWorkspace) {
   return props.previews?.[space.id] ?? []
 }
@@ -218,6 +212,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   <section ref="root" class="mission-control" :style="wallpaperStyle" role="dialog" aria-modal="true" aria-label="Mission Control" @keydown.stop="onKeydown">
     <header class="mission-header">
       <span class="visually-hidden">{{ activeWorkspace?.name ?? '主页' }} · {{ windows.length }} 个窗口</span>
+      <strong v-if="filteredApp">{{ appName(windows[0]?.panelId) }} 的窗口</strong>
       <button type="button" class="mission-layout" aria-label="编辑当前工作区布局" title="编辑当前工作区布局" @click="emit('editLayout')">布局…</button>
       <button type="button" data-mission-close @click="emit('close')">完成</button>
     </header>
@@ -264,17 +259,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
     <section class="mission-windows" aria-labelledby="mission-windows-title">
       <h2 id="mission-windows-title" class="visually-hidden">窗口</h2>
       <div v-if="windows.length" class="mission-window-grid">
-        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" @keydown.space.self.prevent="emit('activate', window.id)" :class="{ 'is-active': window.id === activeWindow, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.enter.self.prevent="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
+        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" @keydown.space.self.prevent="emit('activate', window.id)" :class="{ 'is-active': window.current, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.enter.self.prevent="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
           <span class="mission-window-preview" aria-hidden="true">
             <span class="mission-window-titlebar"><i /><i /><i /></span>
-            <span class="mission-window-body" :data-preview="window.panelId ?? 'finder'">
-              <component :is="iconFor(window)" :size="34" :stroke-width="1.5" />
+            <span class="mission-window-body" :data-preview="window.app">
+              <component :is="launcherIcons[window.app] ?? Folder" :size="34" :stroke-width="1.5" />
             </span>
           </span>
-          <span class="mission-window-caption"><strong>{{ titleFor(window) }}</strong><small>{{ workspaces.find(space => space.id === window.spaceId)?.name ?? '主页' }} · {{ window.minimized ? '已最小化' : window.id === activeWindow ? '当前窗口' : '打开中' }}</small></span>
+          <span class="mission-window-caption"><strong>{{ window.title }}</strong><small>{{ window.space }} · {{ window.minimized ? '已最小化' : window.current ? '当前窗口' : '打开中' }}</small></span>
           <button v-if="compact && workspaces.length > 1" type="button" class="mission-window-more" aria-haspopup="menu"
-            :aria-label="`移动窗口 ${titleFor(window)}`" :aria-expanded="contextWindow === window.id" @click.stop="openMenu($event, window.id)">•••</button>
-          <div v-if="contextWindow === window.id" class="mission-context-menu mission-window-menu" role="menu" :aria-label="`移动窗口 ${titleFor(window)}`" @keydown="navigateMenu" :style="{ left: contextX + 'px', top: contextY + 'px' }" @pointerdown.stop @click.stop>
+            :aria-label="`移动窗口 ${window.title}`" :aria-expanded="contextWindow === window.id" @click.stop="openMenu($event, window.id)">•••</button>
+          <div v-if="contextWindow === window.id" class="mission-context-menu mission-window-menu" role="menu" :aria-label="`移动窗口 ${window.title}`" @keydown="navigateMenu" :style="{ left: contextX + 'px', top: contextY + 'px' }" @pointerdown.stop @click.stop>
             <strong>移动到工作区</strong>
             <button v-for="space in workspaces" :key="space.id" type="button" role="menuitem" :aria-current="space.id === window.spaceId" @click="moveFromMenu(space.id)">{{ space.name }}<span v-if="space.id === window.spaceId">✓</span></button>
           </div>
@@ -330,6 +325,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 .mission-control button { font: inherit; cursor: pointer; }
 .mission-control :focus-visible { outline: 2px solid white; outline-offset: 3px; }
 .mission-header { display: flex; justify-content: flex-end; gap: 6px; }
+.mission-header strong { align-self: center; margin-right: auto; font-size: var(--mac-size-body); }
 .mission-header button, .mission-space-add, .mission-space-more {
   display: grid;
   place-items: center;

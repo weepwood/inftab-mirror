@@ -311,6 +311,8 @@ test('a failed shortcut editor can be dismissed safely and recovers after an exp
 
 test('the menu bar loads the clock by default and respects an explicit opt-out', async ({ page }) => {
   await expect(page.locator('.menu-bar .clock-time')).toBeVisible()
+  const widget = page.locator('[data-widget-id="clock-summary"]')
+  await expect(widget).toHaveCount(0)
   await page.evaluate(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showClock: false })))
   const clockRequests: string[] = []
   page.on('request', (request) => {
@@ -320,9 +322,19 @@ test('the menu bar loads the clock by default and respects an explicit opt-out',
   await expect(page.locator('.desktop-surface')).toBeVisible()
   await expect(page.locator('.home-clock')).toHaveCount(0)
   expect(clockRequests).toEqual([])
+  await menuAction(page, 'Inftab', '系统设置')
+  const panel = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await panel.getByRole('button', { name: '桌面与 Dock', exact: true }).click()
+  expect(clockRequests).toEqual([])
+  await panel.getByLabel('显示时钟小组件').check()
+  await panel.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  await expect(widget.locator('.clock-time')).toBeVisible()
+  await expect(page.locator('.menu-bar .home-clock')).toHaveCount(0)
+  expect(clockRequests).toHaveLength(1)
   await page.getByRole('button', { name: '控制中心' }).click()
   await page.getByRole('menuitem', { name: '显示时间和日期' }).click()
   await expect(page.locator('.menu-bar .home-clock')).toBeVisible()
+  await expect(widget.locator('.clock-time')).toBeVisible()
   expect(clockRequests).toHaveLength(1)
 })
 

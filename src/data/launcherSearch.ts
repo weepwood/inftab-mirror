@@ -29,36 +29,30 @@ const normalize = (value: string) => value.normalize('NFKC').toLowerCase()
 /** Construct once per source-data revision; typing never rebuilds the index. */
 export function createLauncherSearchIndex(options: IndexOptions) {
   const hidden = new Set(options.hiddenItemIds)
-  const byId = new Map(options.items.map((item, index) => [item.id, { item, index }]))
-  const normalized = new Map(options.items.map(item => [item.id, {
-    title: normalize(item.title),
-    url: normalize(item.shortcut?.url ?? ''),
-    tags: normalize(item.shortcut?.tags?.join(' ') ?? ''),
-  }]))
+  const visible = options.items.filter(item => !hidden.has(item.id))
   const rows = options.workspaces.map(workspace => {
     const members = new Set(workspace.itemIds)
     // Preserve source-folder order, including the last-wins rule for duplicate membership.
-    const folderNames = new Map(options.folders.filter(folder => members.has(folder.id))
+    const folderNames = new Map(options.folders.filter(folder => members.has(folder.id) && !hidden.has(folder.id))
       .flatMap(folder => folder.shortcutIds.map(id => [id, folder.title] as const)))
-    const entries = [...members].flatMap(id => {
-      const record = byId.get(id)
-      return record && !hidden.has(id) ? [record] : []
-    }).sort((a,b) => a.index-b.index).map(({item}): IndexedMatch => {
+    // Iterating the launcher order directly keeps ties stable, including folder contents.
+    const entries = visible.filter(item => members.has(item.id)).map((item): IndexedMatch => {
+      const title = normalize(item.title)
+      const url = normalize(item.shortcut?.url ?? '')
       const folderTitle = item.shortcut ? folderNames.get(item.id) : undefined
-      const {title, url, tags} = normalized.get(item.id)!
-      const context = normalize(`${folderTitle ?? ''} ${item.action ? '' : workspace.name} ${tags}`)
+      const context = normalize(item.action ? item.keywords ?? ''
+        : `${folderTitle ?? ''} ${workspace.name} ${item.shortcut?.tags?.join(' ') ?? ''}`)
       return {match:{item,workspaceId:workspace.id,workspaceName:workspace.name,folderTitle},title,url,text:`${title} ${url} ${context}`}
     })
     return { id: workspace.id, entries }
   })
-  const workspaceById = new Map(rows.map(row => [row.id,row]))
   return {
     search(query: string, activeWorkspaceId: string, allWorkspaces = false): LauncherSearchMatch[] {
       const needle = normalize(query).trim()
       if (!needle) return []
       const terms = needle.split(/\s+/u)
-      const active = workspaceById.get(activeWorkspaceId)
-      const scopes = [...(active ? [active] : []), ...(allWorkspaces ? rows.filter(row => row.id !== activeWorkspaceId) : [])]
+      const scopes = rows.filter(row => row.id === activeWorkspaceId)
+      if (allWorkspaces) scopes.push(...rows.filter(row => row.id !== activeWorkspaceId))
       const seen = new Set<string>()
       const buckets: LauncherSearchMatch[][] = [[],[],[],[],[]]
       for (const scope of scopes) for (const entry of scope.entries) {

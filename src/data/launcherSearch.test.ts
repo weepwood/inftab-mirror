@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createLauncherSearchIndex, findLauncherMatches } from './launcherSearch'
+import { launcherItems } from './defaults'
 import type { LauncherItem, ShortcutFolder } from '../types'
 
 function site(id: string, title: string, url = `https://${id}.example/`): LauncherItem {
@@ -60,6 +61,34 @@ describe('local launcher search', () => {
     expect(findLauncherMatches({ ...options, query: '计算', allWorkspaces: true })).toMatchObject([{ workspaceId: 'home', item: { id: 'calculator' } }])
     expect(findLauncherMatches({ ...options, query: '计算', allWorkspaces: true, hiddenItemIds: ['calculator'] })).toEqual([])
     expect(findLauncherMatches({ ...options, query: '工作', allWorkspaces: true }).some(({ item }) => item.action)).toBe(false)
+  })
+
+  it('indexes the registered app names and aliases within each visible workspace', () => {
+    const index = createLauncherSearchIndex({
+      items: launcherItems, folders: [], hiddenItemIds: ['calculator'],
+      workspaces: [
+        { id: 'home', name: '主页', itemIds: ['calculator', 'todos', 'countdowns', 'settings'] },
+        { id: 'work', name: '工作', itemIds: ['calculator', 'todos', 'history'] },
+      ],
+    })
+    expect(index.search('ＴＡＳＫＳ 待办', 'home', true)).toMatchObject([{ workspaceId: 'home', item: { id: 'todos' } }])
+    expect(index.search('倒计时', 'home')[0]?.item.id).toBe('countdowns')
+    expect(index.search('preferences', 'home')[0]?.item.id).toBe('settings')
+    expect(index.search('calculator', 'home', true)).toEqual([])
+    expect(index.search('历史记录', 'home')).toEqual([])
+    expect(index.search('历史记录', 'work')[0]?.item.id).toBe('history')
+    expect(index.search('主页', 'home')).toEqual([])
+  })
+
+  it('does not index hidden or foreign folder names as a local shortcut context', () => {
+    const hidden = createLauncherSearchIndex({ ...options, hiddenItemIds: ['reading'] })
+    expect(hidden.search('阅读', 'home')).toEqual([])
+    const split = createLauncherSearchIndex({ ...options, workspaces: [
+      { id: 'home', name: '主页', itemIds: ['reading'] },
+      { id: 'work', name: '工作', itemIds: ['nested'] },
+    ] })
+    expect(split.search('nested', 'home')).toEqual([])
+    expect(split.search('阅读', 'work')).toEqual([])
   })
 
   it('never invents a workspace, mutates records, or falls back to external search', () => {

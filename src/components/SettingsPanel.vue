@@ -9,7 +9,8 @@ const CustomThemeEditor = lazyPluginComponent(() => import('./CustomThemeEditor.
 const showThemeEditor = ref(false)
 const ConfigMigration = lazyPluginComponent(() => import('./ConfigMigration.vue'), '正在加载配置迁移…', '配置迁移加载失败。')
 const showMigration = ref(false)
-import { Check, Database, FolderPlus, House, Image, LayoutGrid, Palette, Plus, Search, Timer } from '@lucide/vue'
+import { Check, Command, Database, FolderPlus, House, Image, LayoutGrid, Palette, Plus, Search, Timer } from '@lucide/vue'
+import { primaryModifier } from '../shell/shellState'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { launcherItems, searchModes, wallpaperChoices } from '../data/defaults'
 import { parseWorkspaceBackup, type WorkspaceBackup } from '../data/backup'
@@ -57,19 +58,64 @@ const engineErrorField = ref<'name'|'template'>()
 const engineNameInput = ref<HTMLInputElement>(), engineTemplateInput = ref<HTMLInputElement>()
 const manageableLauncherItems = launcherItems.filter((item) => item.action && item.id !== 'settings')
 
+const mod = primaryModifier()
+const mac = mod === '⌘'
+const shifted = mac ? '⇧⌘' : 'Ctrl+Shift+'
+const shortcuts = {
+  全局: {
+    Spotlight: mod + 'K / ' + shifted + 'P',
+    查找快捷入口: mod + 'F',
+    聚焦搜索栏或本地查找: '/',
+    Launchpad: 'F4 / ' + shifted + 'L',
+    'Mission Control': mac ? 'F3 / ⌃↑' : 'F3 / Ctrl+↑',
+    关闭或取消: 'Esc',
+  },
+  搜索与导航: {
+    'Spotlight 选择结果': '↑ ↓',
+    切换搜索类型: '← → / Home / End',
+    选择搜索引擎: '↑ ↓ / Home / End',
+    打开或确认: 'Enter',
+    切换焦点: 'Tab / Shift+Tab',
+    菜单与工作区导航: '方向键 / Home / End',
+    操作菜单: 'Shift+F10 / 菜单键',
+  },
+  '桌面、Launchpad 与 Dock': {
+    桌面移动图标: mac ? '⌥方向键' : 'Alt+方向键',
+    'Launchpad 搜索': '直接输入',
+    'Launchpad 翻页': '← →',
+    'Launchpad 与 Dock 排序': 'Shift+← / Shift+→',
+  },
+  '桌面与 Finder': {
+    移动焦点: '方向键',
+    扩展选择: 'Shift+方向键',
+    切换选中: '空格',
+    全选: mod + 'A',
+  },
+  Finder: {
+    首项或末项: 'Home / End',
+    保留选择并移动焦点: mac ? '⌘方向键' : 'Ctrl+方向键（↑ 除外）',
+    保留选择跳到首末项: mod + 'Home / ' + mod + 'End',
+    选择到首项或末项: 'Shift+Home / Shift+End',
+    剪切: mod + 'X', 复制: mod + 'C', 粘贴: mod + 'V',
+    撤销: mod + 'Z', 重做: shifted + 'Z / ' + mod + 'Y',
+  },
+}
+
 const themeModes = { light: '浅色', dark: '深色', system: '跟随系统' } as const
 const settingsGroups = [
   { id: 'appearance', icon: Palette, label: '外观' },
   { id: 'wallpaper', icon: Image, label: '墙纸' },
   { id: 'motion', icon: Timer, label: '动态效果' },
   { id: 'search', icon: Search, label: '搜索' },
+  { id: 'keyboard', icon: Command, label: '快捷键' },
   { id: 'home', icon: House, label: '快捷入口' },
   { id: 'components', icon: LayoutGrid, label: '桌面与 Dock' },
   { id: 'data', icon: Database, label: '数据管理' },
 ] as const
 const activeGroup = ref<(typeof settingsGroups)[number]['id']>('appearance')
 watch(() => props.targetSequence, () => {
-  if (props.targetId === 'wallpaper') activeGroup.value = 'wallpaper'
+  const group = settingsGroups.find(group => group.id === props.targetId)
+  if (group) activeGroup.value = group.id
 }, { immediate: true })
 
 onBeforeUnmount(() => {
@@ -327,10 +373,19 @@ async function readBackup(event: Event) {
     </section>
     </div>
 
+    <div v-if="activeGroup === 'keyboard'" class="settings-group" data-group="keyboard" role="region" aria-label="快捷键">
+      <h2>快捷键</h2>
+      <table v-for="(rows, group) in shortcuts" :key="group" class="settings-section">
+        <caption>{{ group }}</caption>
+        <tbody><tr v-for="(keys, action) in rows" :key="action">
+          <th scope="row">{{ action }}</th><td><kbd>{{ keys }}</kbd></td>
+        </tr></tbody>
+      </table>
+    </div>
     <div v-show="activeGroup === 'search'" class="settings-group" data-group="search" role="region" aria-label="搜索">
       <h2>搜索</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>搜索栏</h3><p>在桌面左侧显示网页搜索，也可通过「显示」菜单临时打开。按 ⌘K 或 Ctrl+K 打开 Spotlight。</p></div></div>
+      <div class="section-heading"><div><h3>搜索栏</h3><p>在桌面左侧显示网页搜索，也可通过「显示」菜单临时打开。按 {{ mod }}K 打开 Spotlight。</p></div></div>
       <label class="toggle-row"><span>显示搜索栏</span><input type="checkbox" :checked="preferences.showSearchBar" @change="update('showSearchBar', ($event.target as HTMLInputElement).checked)" /></label>
       <RangeField label="搜索框宽度" :min="280" :max="1000" :step="10" :model-value="preferences.searchWidth" unit="px" @update:model-value="update('searchWidth',$event)" />
       <RangeField label="搜索框高度" :min="36" :max="100" :step="2" :model-value="preferences.searchHeight" unit="px" @update:model-value="update('searchHeight',$event)" />
@@ -365,7 +420,7 @@ async function readBackup(event: Event) {
       <label class="toggle-row"><span>在新标签页中打开搜索结果</span><input type="checkbox" :checked="preferences.openSearchInNewTab" @change="update('openSearchInNewTab', ($event.target as HTMLInputElement).checked)" /></label>
       <label class="toggle-row"><span>在新标签页中打开书签链接</span><input type="checkbox" :checked="preferences.openBookmarksInNewTab" @change="update('openBookmarksInNewTab', ($event.target as HTMLInputElement).checked)" /></label>
       <label class="toggle-row"><span>在新标签页中打开历史记录</span><input type="checkbox" :checked="preferences.openHistoryInNewTab" @change="update('openHistoryInNewTab', ($event.target as HTMLInputElement).checked)" /></label>
-      <p class="wallpaper-note">关闭后在当前标签页打开；Ctrl/⌘ + 点击或鼠标中键仍可新开标签。文件夹“打开全部”始终新开标签。</p>
+      <p class="wallpaper-note">关闭后在当前标签页打开。{{ mod }}点击、Shift+点击或鼠标中键仍可新开标签。文件夹“打开全部”始终新开标签。</p>
     </section>
 
     <section class="settings-section">

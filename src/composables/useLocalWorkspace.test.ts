@@ -1212,6 +1212,61 @@ it('persists independent workspace layouts, round-trips backups and resets to gl
 })
 
 
+it.each(['merge', 'replace'] as const)('imports pre-clock v1 layouts and round-trips the independent clock via %s', async mode => {
+  scope = effectScope()
+  const workspace = scope.run(() => useLocalWorkspace())!
+  const legacy = workspace.createBackup()
+  legacy.preferences.homeWidgetIds = ['notes-summary']
+  legacy.preferences.homeWidgetSizes['notes-summary'] = 'wide'
+  Reflect.deleteProperty(legacy.preferences.homeWidgetSizes, 'clock-summary')
+  const parsed = parseWorkspaceBackup(legacy)
+  expect(await workspace.restoreBackup(parsed, mode)).toBeUndefined()
+  expect(workspace.preferences.value).toMatchObject({
+    showClock: true,
+    homeWidgetIds: ['notes-summary'],
+    homeWidgetSizes: { 'clock-summary': 'standard', 'notes-summary': 'wide' },
+  })
+
+  workspace.updatePreferences({ showClock: false })
+  const draft = createLayoutDraft(workspace.homeWorkspaces.value[0]!, workspace.preferences.value)
+  draft.widgetIds.unshift('clock-summary')
+  draft.widgetSizes['clock-summary'] = 'full'
+  expect(await workspace.saveHomeLayout(draft)).toBeUndefined()
+  const saved = workspace.createBackup()
+  expect(saved).toMatchObject({ format: 'inftab-workspace', version: 1 })
+  workspace.resetPreferences()
+  expect(await workspace.restoreBackup(parseWorkspaceBackup(JSON.parse(JSON.stringify(saved))), mode)).toBeUndefined()
+  expect(workspace.createBackup().preferences).toMatchObject({
+    showClock: false,
+    homeWidgetIds: ['clock-summary', 'notes-summary'],
+    homeWidgetSizes: { 'clock-summary': 'full', 'notes-summary': 'wide' },
+  })
+})
+
+it('merges a pending clock addition with menu and widget changes from another tab', async () => {
+  vi.useFakeTimers()
+  const key = 'inftab.preferences.v1'
+  const oldValue = JSON.stringify({ showClock: true, homeWidgetIds: ['notes-summary'] })
+  localStorage.setItem(key, oldValue)
+  scope = effectScope()
+  const workspace = scope.run(() => useLocalWorkspace())!
+  workspace.updatePreferences({
+    homeWidgetIds: ['clock-summary', 'notes-summary'],
+    homeWidgetSizes: { ...workspace.preferences.value.homeWidgetSizes, 'clock-summary': 'wide' },
+  })
+  const newValue = JSON.stringify({
+    showClock: false, homeWidgetIds: ['notes-summary', 'todo-summary'], homeWidgetSizes: { 'notes-summary': 'full' },
+  })
+  localStorage.setItem(key, newValue)
+  window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue }))
+  await vi.waitFor(() => expect(workspace.preferences.value.showClock).toBe(false))
+  await vi.advanceTimersByTimeAsync(180)
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    showClock: false, homeWidgetIds: ['clock-summary', 'notes-summary', 'todo-summary'],
+    homeWidgetSizes: { 'clock-summary': 'wide', 'notes-summary': 'full' },
+  })
+})
+
 it('rejects stale layout drafts and does not turn inherited fields into overrides when only widgets change', async () => {
   scope = effectScope()
   const workspace = scope.run(() => useLocalWorkspace())!

@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MacShell from './MacShell.vue'
+import { storageWriteErrorEvent, storageWriteSuccessEvent } from '../composables/useStoredState'
 import { hasWindowSession, initialSurface } from './shellState'
 import * as intent from '../desktop/transactionIntent'
 
@@ -17,10 +18,12 @@ const loaded = (selector: string) => vi.waitFor(() => expect(app.find(selector).
 
 async function start() {
   app = mount(MacShell, { attachTo: document.body })
-  await loaded('.desktop-surface')
-  await loaded('.menu-bar')
-  await loaded('.home-dock')
+  // A cold Vite transform can outlast the selector poll while Vue still shows the loading view.
+  await vi.dynamicImportSettled()
   await flushPromises()
+  for (const selector of ['.desktop-surface', '.menu-bar', '.home-dock']) {
+    expect(app.find(selector).exists(), selector).toBe(true)
+  }
 }
 afterEach(() => {
   app?.unmount()
@@ -50,6 +53,7 @@ describe('read-only startup hints', () => {
 
 it('starts on a single desktop, loads the grid on demand and keeps the Dock independent of pins', async () => {
   await start()
+  expect(app.findAll('.desktop-layer:not(.concealed):not([inert]) .desktop-surface')).toHaveLength(1)
   expect(app.find('.home-actions,.desktop-toolbar,.search-area,.desktop-windows,.launchpad').exists()).toBe(false)
   expect(app.findAll('.desktop-menus [data-menu]').map(b => b.text())).toEqual(['Inftab','文件','显示','窗口'])
   expect(app.find('.menu-bar .home-workspace-trigger').exists()).toBe(true)
@@ -59,6 +63,7 @@ it('starts on a single desktop, loads the grid on demand and keeps the Dock inde
   expect(icons[1]!.attributes('style')).toContain('translate(864px,96px)')
   await app.get(pad).trigger('click')
   await loaded('.shortcut-grid-wrap')
+  expect(app.get('.active-app').text()).toBe('Launchpad')
   expect(app.get('.desktop-layer').attributes('inert')).toBeDefined()
   await app.get('.launchpad-filter input').setValue('计算器')
   expect(app.findAll('.shortcut-open')).toHaveLength(1)
@@ -97,6 +102,101 @@ it('preserves explicit legacy layout, pins, selection and grid settings across s
   window.dispatchEvent(new Event('pagehide'))
   expect(localStorage.getItem(mode)).toBe('false')
   expect(JSON.parse(localStorage.getItem('inftab.home-workspaces.v1')!)[1].desktop).toEqual(layout)
+})
+
+it('browses Dock folders above Launchpad and opens a nested link or its exact Finder location', async () => {
+  const shared = { color: '#3567aa', mark: 'D' }
+  localStorage.setItem(preferences, JSON.stringify({ dockItemIds: ['root'], openShortcutsInNewTab: false }))
+  localStorage.setItem('inftab.shortcuts.v1', JSON.stringify([
+    { ...shared, id: 'doc', title: '文档', url: 'https://docs.example/' },
+  ]))
+  localStorage.setItem('inftab.folders.v1', JSON.stringify([
+    { ...shared, id: 'root', title: '项目', shortcutIds: [] },
+    { ...shared, id: 'child', parentId: 'root', title: '资料', shortcutIds: ['doc'] },
+  ]))
+  localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+    { id: 'default', name: '个人', itemIds: ['root', 'child', 'doc'] },
+  ]))
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  await start()
+  await app.get(pad).trigger('click')
+  await loaded('.launchpad')
+  const pin = app.get('[data-dock-item-id=root]')
+  const child = () => document.querySelector<HTMLButtonElement>('.dock-grid button')!
+  await pin.trigger('click')
+  await nextTick()
+  expect(child().title).toBe('资料')
+  expect(app.find('.finder').exists()).toBe(false)
+  child().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await nextTick()
+  expect(app.find('.launchpad').exists()).toBe(true)
+  expect(document.activeElement).toBe(pin.element)
+  async function enterChild() {
+    await pin.trigger('click')
+    child().click()
+    await nextTick()
+    expect(child().title).toBe('文档')
+  }
+  await enterChild()
+  child().dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+  await nextTick()
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://docs.example/', '_blank', 'noopener,noreferrer')
+  expect(document.querySelector('.dock-folder')).toBeNull()
+  await enterChild()
+  document.querySelector<HTMLButtonElement>('.dock-folder footer button:last-child')!.click()
+  await loaded('.finder-breadcrumb')
+  expect(app.get('.finder-breadcrumb').text()).toBe('个人项目资料')
+  expect(app.get('[data-finder-id=doc]').text()).toContain('文档')
+  expect(app.find('.folder-dialog').exists()).toBe(false)
+})
+
+it('searches the current Launchpad including nested websites, tags and visible app aliases, with IME-safe opening', async () => {
+  const shared = { color: '#3567aa', mark: 'D' }
+  const links = ['local', 'remote'].map(id => ({
+    ...shared, id, title: 'Docs ' + id, url: 'https://' + id + '.example/', tags: ['前端', 'Guide'],
+    icon: 'https://icons.example/' + id + '.png',
+  }))
+  localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(links))
+  localStorage.setItem('inftab.folders.v1', JSON.stringify([
+    { ...shared, id: 'parent', title: '项目', shortcutIds: [] },
+    { ...shared, id: 'child', parentId: 'parent', title: '资料', shortcutIds: ['local'] },
+  ]))
+  localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+    { id: 'default', name: '个人', itemIds: ['parent', 'child', 'local'] },
+    { id: 'work', name: '工作', itemIds: ['remote'] },
+  ]))
+  localStorage.setItem(preferences, JSON.stringify({ hiddenLauncherIds: ['calculator'], pageTransitionMs: 0 }))
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  await start()
+  await app.get(pad).trigger('click')
+  await loaded('.launchpad-filter input')
+  const input = app.get('.launchpad-filter input')
+  const ids = () => app.findAll('.launchpad .shortcut-cell').map(cell => cell.attributes('data-item-id'))
+  const original = ids()
+  expect(original).toContain('child')
+  expect(original).not.toContain('local')
+  for (const term of ['calculator', 'remote.example', '工作', '计算器']) {
+    await input.setValue(term)
+    expect(ids()).toEqual([])
+    await input.trigger('keydown', { key: 'Enter' })
+  }
+  await input.setValue('ＴＡＳＫＳ')
+  expect(ids()).toEqual(['todos'])
+  await input.setValue('资料')
+  expect(ids()).toEqual(['child', 'local'])
+  expect(app.find('.launchpad img[src^="https:"]').exists()).toBe(false)
+  await input.setValue('   ')
+  expect(ids()).toEqual(original)
+  await input.setValue('前端 ＧＵＩＤＥ')
+  expect(ids()).toEqual(['local'])
+  await input.setValue('资料   Docs local.example')
+  expect(ids()).toEqual(['local'])
+  await input.trigger('keydown', { key: 'Enter', isComposing: true })
+  await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+  expect(open).not.toHaveBeenCalled()
+  await input.trigger('keydown', { key: 'Enter' })
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://local.example/', '_blank', 'noopener,noreferrer')
+  expect(app.get('.mission-control-trigger').text()).toBe('个人')
 })
 
 it('keeps the same Finder and query when switching to Launchpad, Spotlight and minimal view', async () => {
@@ -162,6 +262,19 @@ it('prioritizes a pending transaction over the legacy grid without loading any w
   expect(localStorage.getItem(mode)).toBe('false')
 })
 
+it.each([['MacIntel', '⌘'], ['Win32', 'Ctrl+']])('uses the same %s modifier in the menu bar and Finder', async (platform, mod) => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  await start()
+  expect(app.get('.spotlight-trigger').attributes('data-title')).toBe('Spotlight (' + mod + 'K)')
+  await app.get('[data-menu=显示]').trigger('click')
+  expect(app.findAll('.desktop-dropdown kbd').map(node => node.text())).toEqual(['F4', mod + 'F', mod + 'K'])
+  await app.get('[role=menuitem]').trigger('keydown', { key: 'Escape' })
+  await app.get(finder).trigger('click')
+  await loaded('[data-finder-id=jd]')
+  await app.get('[data-finder-id=jd]').trigger('keydown', { key: 'F10', shiftKey: true })
+  expect(app.findAll('.finder-context small').map(node => node.text())).toEqual([mod + 'X', mod + 'C', mod + 'V'])
+})
+
 it('navigates menus by keyboard and applies real control center preferences', async () => {
   await start()
   await app.get('[data-menu="文件"]').trigger('keydown', { key:'ArrowDown' })
@@ -199,6 +312,271 @@ it('navigates menus by keyboard and applies real control center preferences', as
   await loaded('.menu-bar .clock-date')
   window.dispatchEvent(new Event('pagehide'))
   expect(JSON.parse(localStorage.getItem(preferences)!)).toMatchObject({themeMode:'dark',dockAutoHide:true,showClock:true})
+})
+
+describe('Notification Center', () => {
+  const trigger = '.notification-trigger'
+  const center = '.notification-center'
+  const close = '[aria-label="关闭通知中心"]'
+  const taskKey = 'inftab.todos.v1'
+  const open = async () => {
+    await app.get(trigger).trigger('click')
+    await vi.dynamicImportSettled()
+    expect(app.get(center).attributes('open')).toBeDefined()
+    expect(app.get(center).attributes('aria-label')).toBe('通知中心')
+  }
+
+  it('opens from the date, traps Tab, blocks shortcuts and restores the trigger above Launchpad', async () => {
+    await start()
+    await app.get(pad).trigger('click')
+    await loaded('.launchpad-filter input')
+    await app.get('.launchpad-filter input').setValue('日历')
+    const opener = app.get<HTMLButtonElement>(trigger)
+    opener.element.focus()
+    await opener.get('.clock-date').trigger('click')
+    await vi.dynamicImportSettled()
+    expect(opener.attributes('aria-expanded')).toBe('true')
+    const first = app.get<HTMLButtonElement>(close)
+    const last = app.get<HTMLButtonElement>('.notification-widgets')
+    expect(document.activeElement).toBe(first.element)
+    for (const selector of ['.skip-link', '.menu-bar', '#main-content', '.desktop-layer', '.launchpad', '.home-dock']) {
+      expect(app.get(selector).attributes('inert'), selector).toBeDefined()
+    }
+    await first.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last.element)
+    await last.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(first.element)
+    await first.trigger('keydown', { key: 'k', ctrlKey: true })
+    await first.trigger('keydown', { key: 'F4' })
+    await first.trigger('keydown', { key: 'Escape', isComposing: true })
+    expect(app.find('.spotlight').exists()).toBe(false)
+    expect(app.find(center).exists()).toBe(true)
+    await first.trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(app.find(center).exists()).toBe(false)
+    expect(opener.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(opener.element)
+    expect(app.get('.launchpad').attributes('inert')).toBeUndefined()
+    expect(app.get<HTMLInputElement>('.launchpad-filter input').element.value).toBe('日历')
+    expect(app.get('.desktop-layer').attributes('inert')).toBeDefined()
+  })
+
+  it('stays available without a clock and opens widget settings without requesting access', async () => {
+    localStorage.setItem(preferences, JSON.stringify({ showClock: false }))
+    const request = vi.fn()
+    const fetch = vi.fn()
+    vi.stubGlobal('chrome', { permissions: { request } })
+    vi.stubGlobal('fetch', fetch)
+    await start()
+    expect(app.find('.home-clock').exists()).toBe(false)
+    expect(app.get(trigger).text()).toBe('通知')
+    for (const event of ['click', 'cancel']) {
+      await open()
+      await app.get(center).trigger(event)
+      await nextTick()
+      expect(app.find(center).exists()).toBe(false)
+      expect(document.activeElement).toBe(app.get(trigger).element)
+    }
+    await open()
+    expect(app.find('.home-widget-shelf').exists()).toBe(false)
+    await app.get('.notification-widgets').trigger('click')
+    await loaded('.settings-nav [data-section=components][aria-current=true]')
+    expect(app.find(center).exists()).toBe(false)
+    expect(request).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(JSON.parse(localStorage.getItem(preferences)!)).toEqual({ showClock: false })
+  })
+
+  it('keeps export failures actionable and routes a successful backup to data settings', async () => {
+    const download = vi.spyOn(await import('../data/downloadBackup'), 'downloadWorkspaceBackup')
+      .mockImplementationOnce(() => { throw new Error('下载失败') })
+      .mockImplementation(() => {})
+    await start()
+    const settings = await openTool('settings')
+    await open()
+    window.dispatchEvent(new CustomEvent(storageWriteErrorEvent, { detail: { key: taskKey } }))
+    await nextTick()
+    await app.get('.notification-alerts .storage-error-export').trigger('click')
+    await vi.waitFor(() => expect(app.get('.notification-alerts').text()).toContain('下载失败'))
+    expect(app.find('.notification-group').exists()).toBe(false)
+    await app.get('.notification-alerts .storage-error-export').trigger('click')
+    await loaded('.notification-group > button')
+    expect(download).toHaveBeenCalledTimes(2)
+    expect(app.get('.notification-group').text()).toContain('已发起备份下载')
+    await app.get('.notification-group > button').trigger('click')
+    expect(app.find(center).exists()).toBe(false)
+    expect(app.findAll('.window-frame')).toHaveLength(1)
+    expect(settings.get('[data-section=data]').attributes('aria-current')).toBe('true')
+  })
+
+  it('yields to a delayed desktop recovery without mounting a second recovery reader', async () => {
+    vi.stubGlobal('indexedDB', {})
+    const before = intent.readTransactionValues()
+    let resolve!: (value: intent.TransactionIntent) => void
+    const pending = new Promise<intent.TransactionIntent>(done => { resolve = done })
+    const read = vi.spyOn(intent, 'readIntent').mockReturnValue(pending)
+    await start()
+    await open()
+    resolve({ id: 'late', before, after: before, createdAt: 1 })
+    await loaded('.recovery-panel')
+    expect(read).toHaveBeenCalledOnce()
+    expect(app.find(center).exists()).toBe(false)
+    expect(document.activeElement).toBe(app.get('.recovery-panel').element)
+    expect(app.get('.menu-bar').attributes('inert')).toBeDefined()
+    key('Escape')
+    await nextTick()
+    expect(app.find('.recovery-panel').exists()).toBe(true)
+  })
+
+  it('moves the same live shelf out of a covered compact desktop and back, retaining the draft', async () => {
+    vi.stubGlobal('innerWidth', 320)
+    vi.stubGlobal('innerHeight', 568)
+    localStorage.setItem(preferences, JSON.stringify({ homeWidgetIds: ['todo-summary', 'focus-timer-summary'] }))
+    await start()
+    const shelf = app.get('.desktop-layer .home-widget-shelf')
+    const draft = shelf.get<HTMLInputElement>('.widget-todo-add input')
+    await draft.setValue('保留未提交的草稿')
+    await app.get(finder).trigger('click')
+    await loaded('.finder.active')
+    expect(shelf.attributes('inert')).toBeDefined()
+    for (let i = 0; i < 2; i++) {
+      await open()
+      expect(app.get('.notification-center .home-widget-shelf').element).toBe(shelf.element)
+      expect(app.find('.space-content .widget-placeholder').exists()).toBe(true)
+      expect(shelf.element.closest('[inert]')).toBeNull()
+      expect(app.findAll('.home-widget-shelf')).toHaveLength(1)
+      expect(app.findAll('.focus-timer-summary')).toHaveLength(1)
+      expect(app.get('.desktop-windows').attributes('inert')).toBeDefined()
+      await app.get(close).trigger('click')
+      expect(app.get('.desktop-layer .home-widget-shelf').element).toBe(shelf.element)
+      expect(app.find('.widget-placeholder').exists()).toBe(false)
+      expect(shelf.attributes('inert')).toBeDefined()
+      expect(shelf.get('.widget-todo-add input').element).toBe(draft.element)
+      expect(draft.element.value).toBe('保留未提交的草稿')
+    }
+    await open()
+    await shelf.get('.home-widget-title').trigger('click')
+    await loaded('.tool-window.active[data-panel=todos]')
+    expect(app.find(center).exists()).toBe(false)
+    expect(app.get('.desktop-layer .home-widget-shelf').element).toBe(shelf.element)
+    expect(app.get('.window-frame.active').element.contains(document.activeElement)).toBe(true)
+  })
+
+  it('bounds local task notifications, reveals the selected record and forgets notices on remount', async () => {
+    localStorage.setItem(taskKey, JSON.stringify(['a','b','c','d'].map(id => ({ id, title: 'Task ' + id, done: false }))))
+    await start()
+    const todos = await openTool('todos')
+    for (const button of todos.findAll('.todo-check')) await button.trigger('click')
+    await todos.get('.collection-search input').setValue('no results')
+    expect(app.get(trigger).classes()).toContain('has-notices')
+    await open()
+    expect(app.findAll('.notification-group')).toHaveLength(1)
+    const messages = app.findAll('.notification-group > button')
+    expect(messages.map(button => button.get('span').text())).toEqual(['已完成 · Task d', '已完成 · Task c', '已完成 · Task b'])
+    expect(messages[0]!.get('time').text()).toMatch(/^\d{2}:\d{2}$/)
+    await messages[1]!.trigger('click')
+    await flushPromises()
+    expect(app.find(center).exists()).toBe(false)
+    expect(todos.get('.spotlight-target').attributes('data-todo-id')).toBe('c')
+    expect(document.activeElement).toBe(todos.get('.spotlight-target .todo-check').element)
+    await open()
+    expect(app.findAll('.notification-group > button')).toHaveLength(3)
+    app.unmount()
+    await start()
+    await open()
+    expect(app.find('.notification-group').exists()).toBe(false)
+    expect(app.get('.notification-empty').text()).toContain('本次会话')
+  })
+
+  it('groups completed focus rounds and tasks, preserving live save warnings through both clear actions', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    localStorage.setItem('inftab.focus-timer.v1', JSON.stringify({ endsAt: now + 60_000, completedSessions: 3 }))
+    localStorage.setItem(preferences, JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    localStorage.setItem(taskKey, JSON.stringify([{ id: 't', title: 'Check', done: false }]))
+    await start()
+    // Completing the task below legitimately clears a warning for its own key.
+    const detail = { key: 'inftab.notes.v1', conflict: true }
+    window.dispatchEvent(new CustomEvent(storageWriteErrorEvent, { detail }))
+    await nextTick()
+    const warning = app.get('.storage-error-toast').element
+    await open()
+    expect(app.get('.notification-focus').text()).toContain('专注 · 进行中')
+    expect(app.get('.notification-center [role=alert]').element).toBe(warning)
+    expect(warning.closest('[inert]')).toBeNull()
+    await app.get('.notification-center [data-todo-id=t]').setValue(true)
+    clock.mockReturnValue(now + 61_000)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.waitFor(() => expect(app.findAll('.notification-group')).toHaveLength(2))
+    expect(app.get('.notification-focus').text()).toContain('长休息 · 待开始')
+    expect(app.get('.notification-focus').text()).toContain('已完成 4 轮专注')
+    await app.get('[aria-label="清除待办事项通知"]').trigger('click')
+    expect(document.activeElement).toBe(app.get(close).element)
+    expect(app.get('.notification-group').text()).toContain('已完成一轮专注')
+    expect(app.get('.notification-center [role=alert]').text()).toContain('未安全保存')
+    await app.get('.notification-panel > header button').trigger('click')
+    expect(app.find('.notification-group').exists()).toBe(false)
+    expect(app.get(trigger).classes()).not.toContain('has-notices')
+    expect(app.get('.notification-center .storage-error-export').text()).toBe('导出备份')
+    await app.get('.notification-focus').trigger('click')
+    await loaded('.tool-window.active[data-panel=focus-timer] .focus-timer-phase')
+    expect(app.get('.focus-timer-phase').text()).toBe('长休息')
+    expect(app.get('.storage-error-toast').element).toBe(warning)
+    expect(warning.closest('[inert]')).toBeNull()
+    await open()
+    expect(app.get('.notification-center [role=alert]').element).toBe(warning)
+    window.dispatchEvent(new CustomEvent(storageWriteSuccessEvent, { detail }))
+    await nextTick()
+    expect(app.find('.storage-error-toast').exists()).toBe(false)
+    window.dispatchEvent(new CustomEvent(storageWriteErrorEvent, { detail }))
+    await nextTick()
+    expect(app.get('.notification-center .storage-error-toast').text()).toContain('未安全保存')
+    await app.get(close).trigger('click')
+    expect(app.get('.storage-error-toast').text()).toContain('未安全保存')
+  })
+})
+
+it('pins, resizes and removes a desktop clock independently of the menu bar clock', async () => {
+  const widget = '[data-widget-id="clock-summary"]'
+  const menuClock = '.menu-bar .home-clock'
+  const toggleMenuClock = async () => {
+    await app.get('[data-menu="控制中心"]').trigger('click')
+    await app.get('[data-control="showClock"]').trigger('click')
+    await app.get('[data-menu="控制中心"]').trigger('click')
+  }
+  await start()
+  await loaded(menuClock)
+  expect(app.find(widget).exists()).toBe(false)
+  const settings = await openTool('settings')
+  await settings.get('[data-section="components"]').trigger('click')
+  await settings.get('[aria-label="显示时钟小组件"]').setValue(true)
+  await settings.get('.close').trigger('click')
+  await loaded(widget + ' .clock-time')
+  const card = app.get(widget)
+  expect(card.get('.home-widget-title-static').text()).toBe('时钟')
+  expect(card.get('time').text()).toBe(app.get(menuClock).text())
+  await toggleMenuClock()
+  expect(app.find(menuClock).exists()).toBe(false)
+  await card.get('[aria-label="将时钟加宽"]').trigger('click')
+  expect(card.classes()).toContain('home-widget-card-wide')
+  await card.get('[aria-label="将时钟扩展为整行"]').trigger('click')
+  expect(card.classes()).toContain('home-widget-card-full')
+
+  app.unmount()
+  await start()
+  await loaded(widget + ' .clock-date')
+  expect(app.find(menuClock).exists()).toBe(false)
+  expect(app.get(widget).classes()).toContain('home-widget-card-full')
+  await app.get('[aria-label="将时钟恢复标准宽度"]').trigger('click')
+  expect(app.get(widget).classes()).not.toContain('home-widget-card-full')
+  await toggleMenuClock()
+  await loaded(menuClock)
+  await app.get('[aria-label="移除时钟"]').trigger('click')
+  expect(app.find(widget).exists()).toBe(false)
+  expect(app.find(menuClock).exists()).toBe(true)
+  window.dispatchEvent(new Event('pagehide'))
+  expect(JSON.parse(localStorage.getItem(preferences)!)).toMatchObject({ showClock: true, homeWidgetIds: [] })
 })
 
 it('keeps the actual todo count accessible and caps the same badge on all three surfaces', async () => {
@@ -740,6 +1118,45 @@ it('creates and renames a Space, edits only its layout and reverts to global thr
   }
 })
 
+it('slides ordered Spaces without rebuilding the desktop and clears motion when reduced', async () => {
+  localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+    { id: 'default', name: '主页', itemIds: [] }, { id: 'work', name: '工作', itemIds: [] }, { id: 'later', name: '稍后', itemIds: [] },
+  ]))
+  await start()
+  await app.get(finder).trigger('click')
+  await loaded('.finder')
+  const finderRoot = app.get('.finder').element
+  const finderQuery = app.get<HTMLInputElement>('[aria-label="搜索 Finder"]')
+  await finderQuery.setValue('space draft')
+  const desktop = app.get('.desktop-shell').element
+  const content = app.get('.space-content').element as HTMLElement & { animate?: ReturnType<typeof vi.fn> }
+  const cancel = vi.fn()
+  const animate = vi.fn(() => ({ cancel, onfinish: undefined }))
+  Object.assign(content, { animate })
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: no-preference)' }))
+  await app.get('.mission-control-trigger').trigger('click')
+  await loaded('.mission-control')
+  await app.get('[data-space-id="work"] .mission-space-card').trigger('click')
+  await nextTick()
+  expect(app.get('.desktop-shell').element).toBe(desktop)
+  expect(app.get('.finder').element).toBe(finderRoot)
+  expect(app.get<HTMLInputElement>('[aria-label="搜索 Finder"]').element).toBe(finderQuery.element)
+  expect(finderQuery.element.value).toBe('space draft')
+  expect(animate).toHaveBeenCalledWith(
+    [expect.objectContaining({ transform: 'translateX(100%)' }), expect.objectContaining({ transform: 'translateX(0)' })],
+    expect.objectContaining({ duration: 220 }),
+  )
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }))
+  await app.get('.mission-control-trigger').trigger('click')
+  await loaded('.mission-control')
+  await app.get('[data-space-id="default"] .mission-space-card').trigger('click')
+  await nextTick()
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(content.style.transform).toBe('')
+  expect(finderQuery.element.value).toBe('space draft')
+  expect(document.activeElement).toBe(finderRoot)
+})
+
 it('uses the same full Dock for desktop, Finder, Dock and Launchpad drops, and cancels without writes', async () => {
   const links = Array.from({ length:25 }, (_, i) => ({
     id: 'pin'+i, title: '入口'+i, url: `https://pin${i}.example/`, color: '#123456', mark: 'P',
@@ -909,13 +1326,15 @@ it('keeps one Finder, query and geometry when compact menus and sheets replace d
   await input.setValue('keep')
   expect(frame.attributes('style')).toContain('width: 700px')
   await resize(320,568)
-  expect(app.findAll('.desktop-menus [data-menu]').map(b=>b.text())).toEqual(['Inftab','更多'])
+  expect(app.findAll('.desktop-menus [data-menu]').map(b=>b.text())).toEqual(['Finder','更多'])
+  expect(app.get('[data-menu=Inftab]').attributes('aria-describedby')).toBe('active-app')
   expect(app.get('.desktop-shell').attributes('inert')).toBeDefined()
   expect(frame.attributes('style')).not.toContain('width:')
   expect(frame.find('.window-resize-edge,.maximize,.snap-controls').exists()).toBe(false)
   await frame.get('header').trigger('dblclick')
   await app.get('[data-menu="更多"]').trigger('click')
   const commands = app.findAll('.desktop-dropdown [role=menuitem]')
+  expect(app.get('.desktop-dropdown .window-menu-item').attributes('aria-current')).toBe('true')
   for (const title of ['新建文件夹','Mission Control','打开 Finder','网页搜索']) {
     expect(commands.some(button=>button.text().includes(title))).toBe(true)
   }
@@ -941,4 +1360,151 @@ it('keeps one Finder, query and geometry when compact menus and sheets replace d
   expect(frame.find('.window-resize-edge').exists()).toBe(true)
   expect(sessionStorage.getItem('inftab.window-geometry.v1')).toBe(geometry)
   expect(localStorage.getItem(mode)).toBeNull()
+})
+
+describe('Dock and menu bar window actions', () => {
+  const context = () => document.querySelector<HTMLElement>('.dock-context-menu')!
+  const choose = async (text: string) => {
+    const action = [...context().querySelectorAll('button')].find(b => b.textContent?.trim() === text)
+    expect(action, text).toBeDefined()
+    action!.click()
+    await flushPromises()
+    expect(context()).toBeNull()
+  }
+  const pinIds = () => app.findAll('[data-dock-item-id]').map(b => b.attributes('data-dock-item-id'))
+
+  it('activates the exact Finder across Spaces, scopes overview and quit to Finder, and leaves other apps intact', async () => {
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+      { id: 'default', name: '主页', itemIds: [] }, { id: 'work', name: '工作', itemIds: [] },
+    ]))
+    sessionStorage.setItem(session, JSON.stringify({ windows: [
+      { workspaceId: 'default', spaceId: 'default' },
+      { workspaceId: 'work', spaceId: 'work', minimized: true },
+      { panelId: 'notes', workspaceId: 'default', spaceId: 'default' },
+    ] }))
+    await start()
+    await loaded('.window-frame.active[data-panel=notes]')
+    expect(app.get('.active-app').text()).toBe('笔记')
+    const frames = app.findAll('.window-frame.finder')
+    const input = frames[1]!.get<HTMLInputElement>('input')
+    await input.setValue('保留这个查询')
+    await app.get(finder).trigger('contextmenu')
+    const rows = context().querySelectorAll<HTMLButtonElement>('.window-menu-item')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.textContent).toContain('已最小化 · 工作')
+    rows[0]!.click()
+    await flushPromises()
+    expect(app.get('.mission-control-trigger').text()).toBe('工作')
+    expect(app.get('.active-app').text()).toBe('Finder')
+    expect(app.get('.window-frame.active').element).toBe(frames[1]!.element)
+    expect(document.activeElement).toBe(frames[1]!.element)
+    expect(input.element.value).toBe('保留这个查询')
+    await app.get('[data-menu="窗口"]').trigger('click')
+    const windows = app.findAll('.desktop-dropdown .window-menu-item')
+    expect(windows).toHaveLength(3)
+    expect(windows[0]!.attributes('aria-current')).toBe('true')
+    await windows.find(row => row.text().includes('笔记'))!.trigger('click')
+    await flushPromises()
+    expect(app.get('.mission-control-trigger').text()).toBe('主页')
+    expect(app.get('.active-app').text()).toBe('笔记')
+    expect(app.find('.desktop-dropdown').exists()).toBe(false)
+
+    await app.get(finder).trigger('contextmenu')
+    await choose('显示全部窗口')
+    await loaded('.mission-control')
+    expect(app.get('.mission-header strong').text()).toBe('Finder 的窗口')
+    expect(app.findAll('.mission-window-card')).toHaveLength(2)
+    expect(app.findAll('[data-preview=finder]')).toHaveLength(2)
+    await app.get('[data-mission-close]').trigger('click')
+    await nextTick()
+    expect(document.activeElement).toBe(app.get(finder).element)
+    key('F3')
+    await loaded('.mission-control')
+    expect(app.findAll('.mission-window-card')).toHaveLength(3)
+    expect(app.get('.mission-window-card.is-active').text()).toContain('笔记')
+    await app.get('[data-mission-close]').trigger('click')
+    await app.get(finder).trigger('contextmenu')
+    await choose('退出')
+    expect(app.find('.finder').exists()).toBe(false)
+    expect(app.get(finder).attributes('data-running')).toBeUndefined()
+    expect(app.get('.active-app').text()).toBe('笔记')
+    expect(JSON.parse(sessionStorage.getItem(session)!).windows).toEqual([expect.objectContaining({ panelId: 'notes' })])
+    expect(localStorage.getItem(preferences)).toBeNull()
+  })
+
+  it('pins a transient app by launcher ID, unpins without closing and preserves legacy wallpaper routing', async () => {
+    const initial = ['calendar', 'wallpapers', 'todos']
+    localStorage.setItem(preferences, JSON.stringify({ dockItemIds: initial, hiddenLauncherIds: ['calendar'] }))
+    await start()
+    const notes = await openTool('notes')
+    await app.get('.home-dock [data-panel=notes]').trigger('contextmenu')
+    await choose('固定到 Dock')
+    expect(pinIds()).toEqual([...initial, 'notes'])
+    expect(document.activeElement).toBe(app.get('[data-dock-item-id=notes]').element)
+    expect(app.findAll('.home-dock [data-panel=notes]')).toHaveLength(1)
+    await app.get('[data-dock-item-id=notes]').trigger('contextmenu')
+    await choose('从 Dock 移除')
+    expect(pinIds()).toEqual(initial)
+    expect(document.activeElement).toBe(app.get('.home-dock [data-window]').element)
+    expect(app.get('.window-frame.active').element).toBe(notes.element)
+    await app.get('[data-dock-item-id=wallpapers]').trigger('click')
+    await loaded('.settings-content')
+    expect(app.get('.active-app').text()).toBe('系统设置')
+    expect(app.get('.settings-content [aria-current=true]').attributes('data-section')).toBe('wallpaper')
+    expect(app.findAll('.home-dock [data-panel=settings]')).toHaveLength(1)
+    await app.get('[data-dock-item-id=wallpapers]').trigger('contextmenu')
+    await choose('退出')
+    expect(app.get('.window-frame.active').element).toBe(notes.element)
+    expect(pinIds()).toEqual(initial)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(JSON.parse(localStorage.getItem(preferences)!)).toMatchObject({ dockItemIds: initial, hiddenLauncherIds: ['calendar'] })
+    expect(localStorage.getItem('inftab.launcher-order.v1')).toBeNull()
+  })
+
+  it('bounces only a newly allocated icon, excluding session restore, reuse, capacity and reduced motion', async () => {
+    const panels = ['history', 'bookmarks', 'notes', 'todos', 'countdowns', 'calendar', 'calculator']
+    sessionStorage.setItem(session, JSON.stringify({ windows: panels.map(panelId => ({ panelId, minimized: true })) }))
+    localStorage.setItem(preferences, JSON.stringify({ dockItemIds: ['settings'] }))
+    const icons: Element[] = []
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, value(this: Element) {
+      if (this.matches('.home-dock-icon')) icons.push(this)
+      return { cancel() {} }
+    } })
+    try {
+      await start()
+      await loaded('.window-frame[data-panel=notes]')
+      expect(icons).toHaveLength(0)
+      expect(app.find('.active-app').exists()).toBe(false)
+      const dock = app.get('[data-dock-item-id=settings]')
+      await dock.trigger('click')
+      await loaded('.settings-content')
+      expect(icons).toEqual([dock.get('.home-dock-icon').element])
+      await dock.trigger('click')
+      await app.get('.window-frame.active .minimize').trigger('click')
+      await dock.trigger('click')
+      await app.get(finder).trigger('click')
+      await loaded('.window-limit')
+      expect(icons).toHaveLength(1)
+      await dock.trigger('contextmenu')
+      await choose('退出')
+      expect(app.find('.window-limit').exists()).toBe(false)
+      await app.get(finder).trigger('click')
+      await loaded('.finder')
+      expect(icons).toHaveLength(2)
+      expect(icons[1]).toBe(app.get(finder + ' .home-dock-icon').element)
+      await app.get('.finder .close').trigger('click')
+      await openTool('habits')
+      expect(icons).toHaveLength(3)
+      expect(icons[2]).toBe(app.get('.home-dock [data-panel=habits] .home-dock-icon').element)
+      await app.get('.window-frame.active .close').trigger('click')
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce)') }))
+      await dock.trigger('click')
+      await loaded('.settings-content')
+      expect(icons).toHaveLength(3)
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'animate', original)
+      else Reflect.deleteProperty(Element.prototype, 'animate')
+    }
+  })
 })

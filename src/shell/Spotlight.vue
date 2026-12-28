@@ -27,7 +27,6 @@ const emit = defineEmits<{
 }>()
 
 interface Result extends SpotlightResult {
-  group: string
   action?: string
   match?: LauncherSearchMatch
   path?: string
@@ -37,7 +36,9 @@ const root = ref<HTMLElement>()
 const input = ref<HTMLInputElement>()
 const query = ref('')
 const local = ref(props.local)
-const allSpaces = ref(false)
+const scope = ref(0)
+const categories = ['应用', '文件夹', '工作区', '笔记', '待办', '命令']
+const scopes = computed(() => local.value ? ['当前工作区', '全部工作区'] : ['全部', ...categories])
 const limit = ref(12)
 const selected = ref(0)
 let recent: string[] = []
@@ -45,7 +46,7 @@ try { recent = readRecentCommands(sessionStorage) } catch { /* Optional session 
 
 const index = computed(() => createLauncherSearchIndex(props))
 const matches = computed(() => query.value.trim()
-  ? index.value.search(query.value, props.activeWorkspaceId, !local.value || allSpaces.value)
+  ? index.value.search(query.value, props.activeWorkspaceId, !local.value || scope.value === 1)
   : [])
 
 function entry(match: LauncherSearchMatch): Result {
@@ -62,36 +63,35 @@ function entry(match: LauncherSearchMatch): Result {
 const results = computed<Result[]>(() => {
   if (local.value) return matches.value.slice(0, limit.value).map(entry)
   const text = query.value.trim()
-  const apps: Result[] = [], commands: Result[] = [], folders: Result[] = []
+  const category = scope.value ? scopes.value[scope.value] : undefined
+  const groups: Record<string, Result[]> = Object.fromEntries(categories.map(name => [name, []]))
   for (const command of filterCommands(text)) {
     const id = command.id
     const action = id.startsWith('panel:') ? id.slice(6) : undefined
-    const app = action || id === 'desktop:finder' || id === 'launchpad'
-    const result = { ...command, action, group: app ? '应用' : '命令' }
-    if (app) apps.push(result)
-    else commands.push(result)
+    const group = action || id === 'desktop:finder' || id === 'launchpad' ? '应用' : '命令'
+    groups[group]!.push({ ...command, action, group })
   }
-  if (!text) {
+  if (!text && !category) {
     // Empty Spotlight only shows trusted actions. Never reveal personal records or previous queries.
-    const actions = [...apps, ...commands]
-    const byId = new Map(actions.map(item => [item.id, item]))
+    const actions = Object.values(groups).flat()
     const pinned = recent.flatMap(id => {
-      const item = byId.get(id)
+      const item = actions.find(action => action.id === id)
       return item ? [{ ...item, group: '最近使用' }] : []
     })
     return [...pinned, ...actions.filter(item => !recent.includes(item.id))]
   }
   // Built-ins already have a command with English aliases. Website and folder matches use
   // the same cached index, workspace ownership and hidden-item rules as scoped search.
-  for (const match of matches.value) {
-    if (match.item.action) continue
-    const group = match.item.folder ? folders : apps
-    if (group.length < 12) group.push(entry(match))
+  if (!category || category === '应用' || category === '文件夹') {
+    for (const match of matches.value) {
+      if (match.item.action) continue
+      const group = groups[match.item.folder ? '文件夹' : '应用']!
+      if (group.length < 12) group.push(entry(match))
+    }
   }
-  const records = searchDesktopRecords(text, props)
-  const group = (type: string, name: string) => records.filter(item => item.id.startsWith('record:' + type + ':'))
-    .map(item => ({ ...item, group: name }))
-  const sections = [apps, folders, group('workspace', '工作区'), group('note', '笔记'), group('todo', '待办'), commands]
+  for (const record of searchDesktopRecords(text, props, category)) groups[record.group]!.push(record)
+  if (category) return groups[category]!
+  const sections = Object.values(groups)
   // A folder or Space can also match every website inside it. Put its exact
   // name above those contextual matches so Enter opens the intended location.
   const normalized = text.normalize('NFKC').toLowerCase()
@@ -119,7 +119,7 @@ function ResultIcon({ result }: { result: Result }) {
   }, h(icon(result) ?? Command, { size: 18, strokeWidth: 1.8 }))
 }
 
-watch([query, allSpaces, local], () => {
+watch([query, scope, local], () => {
   limit.value = 12
   root.value?.querySelector('.spotlight-results')?.scrollTo?.(0, 0)
 })
@@ -141,6 +141,7 @@ function run(result?: Result, event?: MouseEvent) {
   else if (result.id === 'search') emit('search', query.value.trim(), event)
   else if (result.id === 'find') {
     local.value = true
+    scope.value = 0
     query.value = ''
     input.value?.focus()
   } else {
@@ -180,25 +181,27 @@ onMounted(() => input.value?.focus())
         maxlength="200" aria-expanded="true" aria-controls="spotlight-results" aria-autocomplete="list"
         :aria-activedescendant="selected >= 0 ? 'result-' + selected : undefined" />
     </header>
-    <div v-if="local" class="spotlight-scopes" role="group" aria-label="查找范围">
-      <button v-for="(label, i) in ['当前工作区', '全部工作区']" :key="label" :aria-pressed="allSpaces === !!i"
-        @click="allSpaces = !!i; input?.focus()">{{ label }}</button>
-      <span role="status">{{ matches.length }} 项结果</span>
+    <div class="spotlight-scopes" role="group" :aria-label="local ? '查找范围' : '搜索分类'">
+      <button v-for="(label, i) in scopes" :key="label" :aria-pressed="scope === i"
+        @click="scope = i; input?.focus()">{{ label }}</button>
+      <span v-if="local" role="status">{{ matches.length }} 项结果</span>
     </div>
     <div class="spotlight-body">
       <div class="spotlight-results">
         <div id="spotlight-results" role="listbox" aria-label="搜索结果">
           <template v-for="(result, i) in results" :key="result.id">
             <div v-if="!local && results[i-1]?.group !== result.group" class="spotlight-group" aria-hidden="true">{{ result.group }}</div>
-            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="result.detail" :aria-selected="i === selected" class="spotlight-option"
-              @pointermove="$event.pointerType !== 'touch' && (selected = i)" @click="run(result, $event)"
+            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="result.detail" :aria-selected="i === selected"
+              class="spotlight-option" :class="{ 'spotlight-top': i === 0 && result.id !== 'search' }"
+              @pointermove="result.id !== 'search' && $event.pointerType !== 'touch' && (selected = i)" @click="run(result, $event)"
               @auxclick.middle.prevent="result.match && run(result, $event)">
               <ResultIcon :result="result" />
               <span>{{ result.label }}</span><small>{{ result.detail }}</small>
             </div>
           </template>
         </div>
-        <div v-if="!results.length" class="spotlight-empty">
+        <p v-if="!local && !results.length" class="spotlight-empty" role="status">{{ query.trim() ? '没有匹配的结果' : '输入关键词查找' }}</p>
+        <div v-else-if="!results.length" class="spotlight-empty">
           <p role="status">{{ query.trim() ? '没有匹配的快捷入口' : '查找网站、文件夹和内置应用' }}</p>
           <button @click="emit('run', 'add')">添加快捷入口</button>
           <button @click="emit('run', 'desktop:folder')">创建文件夹</button>
@@ -243,9 +246,21 @@ onMounted(() => input.value?.focus())
 }
 .spotlight header input:focus-visible { outline: none; }
 .spotlight header input::placeholder { color: var(--mac-muted); }
-.spotlight-scopes { padding: 10px 14px 0; gap: 4px; font-size: 12px; }
-.spotlight-scopes span { margin-left: auto; }
-.spotlight-scopes [aria-pressed=true] { color: var(--mac-selection-ink); background: var(--mac-selection); }
+.spotlight-scopes {
+  margin: 10px 12px 0;
+  padding: 4px;
+  gap: 2px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  border-radius: 24px;
+  background: var(--bar-hover);
+  font-size: 12px;
+}
+.spotlight-scopes button { flex: 1 0 auto; border-radius: 18px; background: transparent; min-height: 32px; white-space: nowrap; }
+.spotlight-scopes span { margin-inline: 8px; }
+.spotlight-scopes button[aria-pressed=true] { color: var(--mac-ink); background: var(--mac-window); box-shadow: var(--mac-edge), 0 1px 4px #0002; font-weight: 600; }
+.spotlight-scopes button:focus-visible { outline-offset: -2px; }
 .spotlight-body { display: flex; min-height: 0; }
 .spotlight-results {
   flex: 1;
@@ -276,6 +291,19 @@ onMounted(() => input.value?.focus())
   white-space: nowrap;
 }
 .spotlight-option small { max-width: min(260px, 34vw); font-size: 12px; color: var(--mac-muted); }
+.spotlight-option.spotlight-top {
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 1px 12px;
+  padding-block: 12px;
+  border-radius: 14px;
+  font-size: var(--mac-size-section);
+  font-weight: 600;
+}
+.spotlight-top[aria-selected=false] { background: var(--bar-hover); }
+.spotlight-option.spotlight-top > :first-child { grid-row: span 2; --folder-size: 40px; margin: 0; }
+.spotlight-top .spotlight-icon { width: 40px; height: 40px; border-radius: 10px; }
+.spotlight-top svg { width: 24px; height: 24px; }
+.spotlight-option.spotlight-top small { max-width: 100%; font-weight: 400; }
 .spotlight-option[aria-selected=true] { background: var(--mac-selection); color: var(--mac-selection-ink); }
 .spotlight-option[aria-selected=true] small { color: inherit; }
 .spotlight-icon {
@@ -296,7 +324,7 @@ onMounted(() => input.value?.focus())
 .spotlight-preview { display: none; }
 @media (min-width: 900px) and (min-height: 500px) {
   .spotlight-body:has(.spotlight-preview, [role=option] ~ [role=option]) {
-    min-height: min(308px, calc(100dvh - 184px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+    min-height: min(308px, calc(100dvh - 196px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }
   .spotlight-option small { max-width: 190px; }
   .spotlight-preview {
@@ -332,11 +360,17 @@ onMounted(() => input.value?.focus())
 @media (max-width: 480px), (max-height: 450px) {
   .spotlight header { padding: 8px 56px 8px 12px; gap: 8px; }
   .spotlight header input { font-size: 18px; }
+  .spotlight-scopes { margin: 6px 8px 0; }
+  .spotlight-scopes button { padding-inline: 4px; }
   .spotlight footer { padding: 9px 12px; font-size: 11px; gap: 8px; }
   .spotlight-option { gap: 8px; padding: 8px; }
   .spotlight-option small { max-width: 26vw; }
 }
+@media (pointer: coarse) {
+  .spotlight-scopes button { min-height: 40px; }
+}
 @media (forced-colors: active) {
+  .spotlight-scopes [aria-pressed=true] { text-decoration: underline; border: 2px solid Highlight; }
   .spotlight-option[aria-selected=true] { background: Highlight; color: HighlightText; }
   .spotlight-option[aria-selected=true] small { color: HighlightText; }
   .spotlight-icon:is([data-system="desktop:finder"],[data-system="launchpad"]) svg { visibility: visible; }
