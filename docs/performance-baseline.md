@@ -19,6 +19,8 @@
 
 ## 分块与测量范围
 
+`shared-icons` 包含启动器图标映射和本地渲染器。`browser-widgets` 包含浏览器概览、书签预览和可选资源监听逻辑，浏览器 API 适配器仍在 `browser-data`。`weather` 合并天气面板、概览和共用依赖。下载同组代码不会挂载其他视图或触发额外授权。
+
 [Vite 配置](../vite.config.ts)将菜单栏、桌面图标和 Dock 合并为 `mac-shell`。Launchpad 网格、Spotlight、窗口管理器和工具窗口分别使用 `launchpad`、`spotlight`、`window-manager` 和 `tool-window`。独立提取的样式使用相同的分块名前缀。桌面事务检查使用独立的 `desktop-transactions`。
 
 默认桌面、旧偏好直接展开 Launchpad、恢复已有窗口这三种启动路径会请求不同的模块。`initial JS` 只统计 HTML 中的模块入口和预加载脚本，已包含在全部 JS 中。实际请求时序由[生产分包用例](../e2e/production-chunks.spec.ts)单独验证。

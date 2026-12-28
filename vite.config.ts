@@ -8,11 +8,23 @@ const surfaceChunks = new Map([
   ['DesktopWindows', 'window-manager'],
   ['ToolWindow', 'tool-window'],
   ['Spotlight', 'spotlight'],
+  // These helper paths recur in imports and preload lists.
+  ['_plugin-vue_export-helper', 'vue-helper'],
+  ['rolldown-runtime', 'runtime'],
 ])
 
-export default defineConfig({
+// The app and its async wrappers use setup exclusively.
+const features = { optionsAPI: false }
+const lazyForms = /\/src\/components\/\w+(?:Panel|Editor|Dialog)\.vue$/
+
+export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [vue()],
+  // Inline static template data only in lazy forms. Keep hoisting on desktop,
+  // in windows and widgets. The default plugin handles all SFC subrequests.
+  plugins: command === 'build' ? [
+    vue({ features, exclude: lazyForms }),
+    vue({ features, include: lazyForms, exclude: /\?vue\b/, template: { compilerOptions: { hoistStatic: false } } }),
+  ] : [vue({ features })],
   server: { allowedHosts: ['.e2b.app'] },
   preview: { allowedHosts: ['.e2b.app'] },
   resolve: {
@@ -40,7 +52,7 @@ export default defineConfig({
             // overhead. Never pull tools into home.
             {
               name: 'shared-icons',
-              test: /(?:\/node_modules\/@lucide\/vue\/dist\/esm\/(?:icons\/|createLucideIcon\.mjs$|Icon\.mjs$|context\.mjs$|shared\/)|\/src\/components\/lucideIcons\.ts$)/,
+              test: /(?:\/node_modules\/@lucide\/vue\/dist\/esm\/(?:icons\/|createLucideIcon\.mjs$|Icon\.mjs$|context\.mjs$|shared\/)|\/src\/components\/(?:lucideIcons|launcherIcons)\.ts$)/,
               priority: 10,
               includeDependenciesRecursively: false,
             },
@@ -60,7 +72,13 @@ export default defineConfig({
             },
             {
               name: 'browser-widgets',
-              test: /\/src\/components\/(?:Bookmarks|History|TopSites)SummaryWidget\.vue/,
+              test: /\/src\/(?:components\/(?:Bookmarks|History|TopSites)SummaryWidget\.vue|data\/bookmarkPreview\.ts|composables\/useOptionalBrowserResource\.ts)/,
+              includeDependenciesRecursively: false,
+            },
+            // Weather stays opt-in. Only the mounted view runs requests or permission checks.
+            {
+              name: 'weather',
+              test: /\/src\/(?:components\/Weather(?:SummaryWidget|Panel)\.vue|data\/weather(?:Permissions|Summary)\.ts)/,
               includeDependenciesRecursively: false,
             },
             {
@@ -104,4 +122,4 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
   },
-})
+}))

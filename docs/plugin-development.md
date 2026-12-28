@@ -1,5 +1,7 @@
 # 内置面板与首页小组件开发
 
+项目关闭了 Vue Options API。新组件使用 `<script setup>` 或 `setup()`。生产构建按文件名匹配 `src/components/` 下以 `Panel.vue`、`Editor.vue` 或 `Dialog.vue` 结尾的组件并关闭模板静态提升。新增常驻组件时请检查 `vite.config.ts` 中的 `lazyForms`。
+
 当前插件注册表用于组织仓库内受信任的功能模块，不会加载远程 JavaScript。新增模块时保持按需加载，并让数据校验、备份和交互测试跟上功能实现。
 
 面板 adapter 的最小状态/操作上下文、属性和事件参数类型集中在 `src/plugins/registry.ts` 的 `PanelContextById`、`PanelPropsById`、`PanelEventsById`；首页小组件对应定义在 `src/plugins/widgetRegistry.ts` 的 `HomeWidgetContextById`、`HomeWidgetPropsById`、`HomeWidgetEventsById`。每个注册项将 `context`、`props` 和事件适配器与组件元数据放在同一处，TypeScript 会按 ID 限制可访问的上下文并检查返回值。为新模块只暴露它实际需要的状态和操作。若更改组件契约，同步更新这些类型和 `src/plugins/registry.test.ts` 中的键名断言，并为实际组件交互保留端到端回归。`npm run check` 会执行插件测试的静态类型检查。
