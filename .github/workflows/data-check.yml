@@ -5,8 +5,12 @@ on:
     paths:
       - 'src/data/bookmarkHtml.ts'
       - 'src/data/folderTree.ts'
+      - 'src/data/sanitize.ts'
+      - 'src/data/backup.ts'
       - 'src/data/backupHistory.ts'
+      - 'src/data/legacyShortcutMigration.ts'
       - 'src/data/shortcutBatch.ts'
+      - 'src/data/homeWorkspaces.ts'
       - 'src/data/workspaceLayout.ts'
       - 'src/desktop/ownership.ts'
       - 'src/desktop/desktopOperations.ts'
@@ -16,10 +20,13 @@ on:
       - 'src/data/workspaceOwnership.ts'
       - 'src/data/shortcutTags.ts'
       - 'src/composables/workspaceBackup.ts'
+      - 'src/composables/workspaceLauncher.ts'
       - 'src/composables/workspaceSnapshot.ts'
       - 'src/composables/useStoredState.ts'
+      - 'src/composables/concurrentState.ts'
       - 'src/composables/useLocalWorkspace.ts'
       - 'src/data/storageAdapter.ts'
+      - 'e2e/storage-recovery.spec.ts'
       - 'src/data/workspaceJournal.ts'
       - 'e2e/workspace-journal.spec.ts'
       - 'src/components/ShortcutManager.vue'
@@ -49,7 +56,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- e2e/data-management.spec.ts e2e/layout-editor.spec.ts e2e/config-migration.spec.ts e2e/workspace-journal.spec.ts e2e/desktop-storage.spec.ts
+      - run: npm run test:e2e -- e2e/data-management.spec.ts e2e/layout-editor.spec.ts e2e/config-migration.spec.ts e2e/workspace-journal.spec.ts e2e/desktop-storage.spec.ts e2e/storage-recovery.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

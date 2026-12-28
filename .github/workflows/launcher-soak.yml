@@ -6,6 +6,7 @@ on:
       - 'src/components/HomeDock.vue'
       - 'src/components/ShortcutGrid.vue'
       - 'src/composables/useHomeNavigation.ts'
+      - 'src/composables/useShortcutPager.ts'
       - 'e2e/launcher-soak.spec.ts'
       - '.github/workflows/launcher-soak.yml'
   workflow_dispatch:
