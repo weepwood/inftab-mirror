@@ -208,16 +208,29 @@
   --mac-toolbar: #f2f2f4;
   --mac-sidebar: #ececf0;
   --mac-ink: #242426;
-  --mac-muted: #62636a;
+  --mac-muted: #52535a;
   --mac-line: rgba(0,0,0,.13);
+  --mac-separator: #24242b2b;
+  --mac-glass-edge: #16162238;
+  --mac-inactive: #f6f6f8;
+  --mac-inactive-selection: #dcdce1;
+  --mac-traffic-close: #ff5f57;
+  --mac-traffic-minimize: #febc2e;
+  --mac-traffic-zoom: #28c840;
+  --mac-traffic-muted: #c6c6cb;
+  --mac-disabled: #797981;
   --mac-selection: #0063cc;
   --mac-selection-soft: #dceaff;
+  --mac-accent-ink: #0757a6;
+  --mac-focus: #075ebd;
+  --ui-focus: var(--mac-focus);
+  --mac-scroll-thumb: #24242666;
   --mac-desktop-label-ink: #fff;
   --mac-icon-radius: min(26%, var(--shortcut-radius, 26%));
   --mac-icon-glyph: 62%;
   --mac-icon-light: radial-gradient(ellipse at 18% 0, #ffffff47, transparent 65%);
   --mac-icon-edge: rgba(255,255,255,.32);
-  --mac-icon-shadow: 0 3px 8px #0003, 0 1px 2px #0002, inset 0 0 0 1px var(--mac-icon-edge), inset 0 1px 1px #fffa, inset 0 -1px 2px #0002;
+  --mac-icon-shadow: 0 3px 8px #0003, 0 1px 2px #0002, inset 0 0 0 1px var(--mac-icon-edge), inset 0 1px 1px var(--mac-glint), inset 0 -1px 2px #0002;
 
   /* Solid surfaces are the default. Keep the window's reading surface opaque. */
   --mac-bar: var(--mac-toolbar);
@@ -228,17 +241,19 @@
   --mac-search: var(--ui-surface);
   --mac-launchpad: #293449;
   --mac-spotlight: var(--mac-window);
-  --mac-glint: #ffffffa3;
-  --mac-menu-edge: var(--mac-glint);
-  --mac-edge: inset 0 1px 0 var(--mac-glint);
-  --mac-bar-shadow: 0 1px 0 var(--mac-line), 0 2px 6px #0001, var(--mac-edge);
+  --mac-preview: var(--mac-sheen, none), var(--mac-window);
+  --mac-glint: #ffffffd9;
+  --mac-highlight: #ffffff70;
+  --mac-reflection: #ffffff54;
+  --mac-edge: inset 0 1px 0 var(--mac-glint), inset 0 -1px 0 var(--mac-reflection);
+  --mac-bar-shadow: 0 1px 0 var(--mac-separator), 0 2px 6px #0001, var(--mac-edge);
   --mac-dock-edge: #ffffffa6;
   --mac-dock-shadow: 0 10px 28px #0003, 0 2px 6px #0002, var(--mac-edge), inset 0 -1px 3px #0001;
   --mac-menu-shadow: 0 16px 40px #0003, 0 3px 10px #0002, var(--mac-edge);
   --mac-shadow: 0 16px 44px rgba(0,0,0,.22), 0 3px 10px rgba(0,0,0,.11);
   --mac-shadow-active: 0 26px 72px #0005, 0 6px 18px #0003, var(--mac-edge);
   --mac-widget-shadow: 0 4px 14px #0002, 0 1px 3px #0001, var(--mac-edge);
-  --mac-spotlight-shadow: 0 32px 88px #0005, 0 6px 22px #0002, var(--mac-edge), inset 0 0 0 1px var(--mac-glint);
+  --mac-spotlight-shadow: 0 32px 88px #0005, 0 6px 22px #0002, var(--mac-edge);
   font-family: var(--mac-font);
 }
 .mac-shell.theme-dark, .mac-dock-context.theme-dark {
@@ -249,11 +264,24 @@
   --mac-toolbar: #303033;
   --mac-sidebar: #2a2a2e;
   --mac-ink: #f1f1f4;
-  --mac-muted: #b5b5be;
+  --mac-muted: #c4c4cd;
   --mac-line: rgba(255,255,255,.14);
+  --mac-separator: #e4e4ff33;
+  --mac-glass-edge: #ffffff4d;
+  --mac-inactive: #28282b;
+  --mac-inactive-selection: #48484e;
+  --mac-traffic-muted: #626268;
+  --mac-disabled: #95959e;
   --mac-selection: #0065cc;
   --mac-selection-soft: #284467;
-  --mac-glint: #ffffff26;
+  --mac-accent-ink: #b7d8ff;
+  --mac-focus: #87c6ff;
+  --mac-scroll-thumb: #f1f1f46b;
+  --mac-glint: #ffffff29;
+  --mac-highlight: #ffffff10;
+  --mac-reflection: #ffffff0d;
+  --mac-icon-edge: #ffffff3d;
+  --mac-icon-light: radial-gradient(ellipse at 18% 0, #ffffff33, transparent 65%);
   --mac-dock-edge: #ffffff47;
   --mac-menu-shadow: 0 16px 40px #0006, 0 3px 10px #0004, var(--mac-edge);
   --mac-shadow: 0 16px 44px rgba(0,0,0,.36), 0 3px 10px rgba(0,0,0,.22);
@@ -265,24 +293,26 @@
   .mac-shell { --mac-icon-radius: calc(100% * (var(--shortcut-radius) / var(--shortcut-size))); }
 }
 
-/* Enable tint and blur as a pair. Unknown transparency preferences keep glass. */
+/* Static highlights share the existing blur pass. Solid fallbacks have no tint. */
 @supports (backdrop-filter: blur(1px)) and (color: color-mix(in srgb, black, white)) {
   @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
     .mac-shell, .mac-dock-context {
-      --mac-bar: color-mix(in srgb, var(--mac-toolbar) 74%, transparent);
+      --mac-sheen: linear-gradient(155deg, var(--mac-highlight), transparent 38%, transparent 68%, color-mix(in srgb, var(--mac-selection) 5%, transparent));
+      --mac-bar: color-mix(in srgb, var(--mac-toolbar) 84%, transparent);
       --mac-bar-filter: saturate(175%) blur(min(22px, var(--mac-blur-limit, 48px)));
-      --mac-dock: linear-gradient(color-mix(in srgb, var(--mac-toolbar) 70%, transparent), color-mix(in srgb, var(--mac-sidebar) 54%, transparent));
+      --mac-dock: var(--mac-sheen), linear-gradient(color-mix(in srgb, var(--mac-toolbar) 70%, transparent), color-mix(in srgb, var(--mac-sidebar) 54%, transparent));
       --mac-dock-filter: saturate(185%) blur(min(28px, var(--mac-blur-limit, 48px)));
       --mac-menu: color-mix(in srgb, var(--mac-window) 92%, transparent);
       --mac-menu-filter: saturate(165%) blur(min(26px, var(--mac-blur-limit, 48px)));
-      --mac-window-glass: color-mix(in srgb, var(--mac-sidebar) 82%, transparent);
+      --mac-window-glass: color-mix(in srgb, var(--mac-sidebar) 90%, transparent);
       --mac-window-filter: saturate(145%) blur(min(32px, var(--mac-blur-limit, 48px)));
+      --mac-sheet-filter: blur(3px);
       --mac-search: var(--ui-glass-search);
       --mac-launchpad: transparent;
       --mac-launchpad-filter: saturate(150%) blur(min(36px, var(--mac-blur-limit, 48px)));
       --mac-widget: var(--ui-glass-widget);
       --mac-widget-filter: saturate(140%) blur(min(20px, var(--mac-blur-limit, 48px)));
-      --mac-spotlight: color-mix(in srgb, var(--mac-window) 88%, transparent);
+      --mac-spotlight: color-mix(in srgb, var(--mac-window) 92%, transparent);
       --mac-spotlight-filter: saturate(175%) blur(var(--mac-blur-limit, 48px));
     }
   }
@@ -301,13 +331,11 @@
   --ui-hover: var(--mac-selection-soft);
   --ui-accent: var(--mac-selection);
   --ui-accent-hover: #0055ad;
-  --ui-accent-text: #0757a6;
+  --ui-accent-text: var(--mac-accent-ink);
   --ui-accent-soft: var(--mac-selection-soft);
-  --ui-focus: #1682ff;
   --ui-radius-control: var(--mac-radius-control);
   --ui-radius-menu: var(--mac-radius-menu);
   --ui-radius-card: var(--mac-radius-popover);
   --ui-radius-dialog: var(--mac-radius-window);
   --ui-menu-shadow: var(--mac-shadow);
 }
-:root:not([data-custom-theme]) .mac-shell.theme-dark { --ui-accent-text: #b7d8ff; }

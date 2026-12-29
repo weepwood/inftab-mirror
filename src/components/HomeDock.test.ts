@@ -133,6 +133,27 @@ describe('HomeDock context menu', () => {
 
     expect(document.body.querySelector('.dock-context-theme.theme-dark .dock-context-menu')).not.toBeNull()
   })
+
+  it('updates the open teleported menu in place and clears its Dock state on Escape', async () => {
+    wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [item] } })
+    const trigger = wrapper.get('[data-dock-item-id="weather"]')
+    await trigger.trigger('contextmenu')
+    const menu = document.body.querySelector<HTMLElement>('.mac-dock-context .dock-context-menu')!
+    expect(wrapper.find('.dock-context-menu').exists()).toBe(false)
+    expect(menu.closest('.theme-dark')).toBeNull()
+    for (const darkTheme of [true, false]) {
+      await wrapper.setProps({ darkTheme })
+      expect(document.querySelector('.mac-dock-context .dock-context-menu')).toBe(menu)
+      expect(menu.parentElement?.classList.contains('theme-dark')).toBe(darkTheme)
+      expect(wrapper.get('.home-dock').classes('dock-menu-open')).toBe(true)
+      expect(document.activeElement).toBe(menu.querySelector('[role=menuitem]'))
+    }
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(document.querySelector('.mac-dock-context')).toBeNull()
+    expect(wrapper.get('.home-dock').classes('dock-menu-open')).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+  })
 })
 
 describe('Dock folder grid', () => {

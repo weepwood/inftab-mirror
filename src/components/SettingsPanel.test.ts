@@ -48,6 +48,23 @@ describe('SettingsPanel theme preference', () => {
     expect(wrapper.get<HTMLSelectElement>('.compact-appearance select').element.value).toBe('dark')
   })
 
+  it('keeps the selected pane and both appearance controls in sync across external theme changes', async () => {
+    wrapper = mount(SettingsPanel, { props: { preferences: { ...defaultPreferences, themeMode: 'light' } } })
+    await wrapper.get('[data-section=wallpaper]').trigger('click')
+    for (const themeMode of ['dark', 'system', 'light'] as const) {
+      await wrapper.setProps({ preferences: { ...defaultPreferences, themeMode } })
+      expect(wrapper.findAll('.settings-nav-button.active').map(button => button.attributes('data-section'))).toEqual(['wallpaper'])
+      expect(wrapper.get('.settings-nav-button[aria-current=true]').classes()).toContain('active')
+      expect(wrapper.get('[data-group=appearance]').isVisible()).toBe(false)
+      expect(wrapper.get('.appearance-picker input:checked').attributes('value')).toBe(themeMode)
+      expect(wrapper.get<HTMLSelectElement>('.compact-appearance select').element.value).toBe(themeMode)
+    }
+    await wrapper.get('[data-section=appearance]').trigger('click')
+    expect(wrapper.get('[data-section=wallpaper]').classes()).not.toContain('active')
+    expect(wrapper.get('[data-section=appearance]').classes()).toContain('active')
+    expect(wrapper.emitted('update')).toBeUndefined()
+  })
+
   it('switches individual panes without discarding drafts or exposing inactive controls', async () => {
     wrapper = mount(SettingsPanel, { attachTo: document.body, props: { preferences: { ...defaultPreferences } } })
     const search = wrapper.get('[data-section="search"]')

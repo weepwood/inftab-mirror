@@ -275,6 +275,56 @@ it.each([['MacIntel', '⌘'], ['Win32', 'Ctrl+']])('uses the same %s modifier in
   expect(app.findAll('.finder-context small').map(node => node.text())).toEqual([mod + 'X', mod + 'C', mod + 'V'])
 })
 
+it('switches the chrome of active and background windows without losing the Finder selection', async () => {
+  localStorage.setItem(preferences, JSON.stringify({ themeMode: 'light' }))
+  await start()
+  await app.get(finder).trigger('click')
+  await loaded('.finder.active [data-finder-id=jd]')
+  const frame = app.get('.finder')
+  const item = frame.get('[data-finder-id=jd]')
+  await item.trigger('click')
+  const notes = await openTool('notes')
+  await app.get('[data-menu="控制中心"]').trigger('click')
+  for (const [label, dark] of [['深色', true], ['浅色', false]] as const) {
+    const modes = app.findAll('.appearance-switch button')
+    await modes.find(button => button.text() === label)!.trigger('click')
+    expect(modes.filter(button => button.attributes('aria-pressed') === 'true').map(button => button.text())).toEqual([label])
+    expect(app.get('.mac-shell').classes('theme-dark')).toBe(dark)
+    expect(frame.classes('dark')).toBe(dark)
+    expect(notes.classes('dark')).toBe(dark)
+    expect(frame.classes('active')).toBe(false)
+    expect(notes.classes('active')).toBe(true)
+    expect(frame.get('[data-finder-id=jd]').attributes('aria-pressed')).toBe('true')
+  }
+  await app.get('[data-menu="控制中心"]').trigger('click')
+  await frame.get('.window-title').trigger('pointerdown')
+  expect(frame.classes('active')).toBe(true)
+  expect(notes.classes('active')).toBe(false)
+  expect(app.get('.finder.active [aria-pressed=true][data-finder-id=jd]').element).toBe(item.element)
+})
+
+it('propagates system appearance changes to an open Dock menu without changing the saved mode', async () => {
+  const scheme = Object.assign(new EventTarget(), { media: '(prefers-color-scheme: dark)', matches: false })
+  vi.stubGlobal('matchMedia', (media: string) => media === scheme.media
+    ? scheme
+    : Object.assign(new EventTarget(), { media, matches: false }))
+  localStorage.setItem(preferences, JSON.stringify({ themeMode: 'system', dockItemIds: ['notes'] }))
+  await start()
+  await app.get('[data-dock-item-id=notes]').trigger('contextmenu')
+  const menu = document.querySelector('.mac-dock-context:not(.theme-dark) .dock-context-menu')
+  expect(menu).not.toBeNull()
+  for (const matches of [true, false]) {
+    scheme.matches = matches
+    scheme.dispatchEvent(Object.assign(new Event('change'), { matches }))
+    await nextTick()
+    expect(app.get('.mac-shell').classes('theme-dark')).toBe(matches)
+    expect(document.querySelector('.mac-dock-context .dock-context-menu')).toBe(menu)
+    expect(menu?.closest('.theme-dark') !== null).toBe(matches)
+  }
+  window.dispatchEvent(new Event('pagehide'))
+  expect(JSON.parse(localStorage.getItem(preferences)!)).toMatchObject({ themeMode: 'system' })
+})
+
 it('navigates menus by keyboard and applies real control center preferences', async () => {
   await start()
   await app.get('[data-menu="文件"]').trigger('keydown', { key:'ArrowDown' })

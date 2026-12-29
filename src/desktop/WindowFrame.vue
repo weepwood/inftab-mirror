@@ -202,12 +202,57 @@ onBeforeUnmount(()=>{stopMotion();cancel();window.removeEventListener('resize',o
  </Transition>
 </template>
 <style scoped>
-.window-frame{position:fixed;pointer-events:auto;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--mac-line);border-radius:var(--mac-radius-window);background:var(--mac-window);color:var(--mac-ink);box-shadow:var(--mac-shadow);font:13px var(--mac-font);box-sizing:border-box}
-.window-frame.active{box-shadow:var(--mac-shadow-active)}.window-frame:not(.active) .window-title{background:var(--mac-window);color:var(--mac-muted)}.window-frame.active .window-title{box-shadow:inset 0 1px 0 #ffffff28}.window-frame.finder{background:var(--mac-window);color:var(--mac-ink)}.window-frame.maximized{border-radius:8px}
-.window-title{display:flex;align-items:center;gap:12px;min-height:40px;padding:7px 14px;background:var(--mac-toolbar);border-bottom:1px solid var(--mac-line);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}.window-title strong{min-width:0;flex-shrink:1;font-size:13px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.window-description{min-width:0;flex-shrink:2;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.65;font-size:11px}
-.traffic{display:flex;gap:8px;flex-shrink:0}.traffic button{position:relative;width:12px;height:12px;padding:0;border:1px solid #0002;border-radius:50%;cursor:pointer}.window-frame:not(.active) .traffic button{background:#a0a0a5}.window-frame:not(.active) .traffic:hover .close{background:#ff5f57}.window-frame:not(.active) .traffic:hover .minimize{background:#febc2e}.window-frame:not(.active) .traffic:hover .maximize{background:#28c840}.traffic:hover button::after,.traffic button:focus-visible::after{position:absolute;inset:0;display:grid;place-items:center;color:#0009;font:10px/1 var(--mac-font);font-weight:700}.traffic .close::after{content:"×"}.traffic .minimize::after{content:"−"}.traffic .maximize::after{content:"↗↙";font-size:8px;letter-spacing:-3px}.close{background:#ff5f57}.minimize{background:#febc2e}.maximize{background:#28c840}.snap-controls{display:flex;gap:2px;flex-shrink:0;margin-left:auto}.snap-controls button{border:0;border-radius:4px;background:transparent;color:inherit;font-size:16px;cursor:pointer;display:grid;place-items:center;padding:4px 5px}.snap-controls button:hover,.snap-controls button[aria-pressed=true]{background:var(--mac-selection-soft);color:var(--mac-ink)}
-.window-title button:focus-visible{outline:2px solid var(--ui-accent-text);outline-offset:2px}.resize-handle{bottom:0;right:0;width:18px;height:18px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,var(--ui-border) 51%,transparent 56%,transparent 67%,var(--ui-border) 68%,transparent 75%)}
-.window-snap-preview{position:fixed;pointer-events:none;border:2px solid var(--mac-selection);background:var(--mac-selection-soft);opacity:.45;border-radius:12px}
+.window-frame {
+ position: fixed; pointer-events: auto; display: flex; flex-direction: column; overflow: hidden;
+ border: 1px solid var(--mac-line); border-radius: var(--mac-radius-window);
+ background: var(--mac-window); color: var(--mac-ink); box-shadow: var(--mac-shadow);
+ font: var(--mac-size-body) var(--mac-font); box-sizing: border-box;
+}
+.window-frame.active { border-color: var(--mac-glass-edge); box-shadow: var(--mac-shadow-active); }
+.window-frame.maximized { border-radius: 8px; }
+.window-title {
+ display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 7px 14px;
+ background: var(--mac-inactive); color: var(--mac-muted); border-bottom: 1px solid var(--mac-line);
+ touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+}
+.window-frame.active .window-title { color: var(--mac-ink); border-color: var(--mac-separator); box-shadow: var(--mac-edge); }
+.window-title strong, .window-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window-title strong { font-weight: 600; letter-spacing: -.01em; }
+.window-description { flex-shrink: 2; margin-left: auto; color: var(--mac-muted); font-size: var(--mac-size-caption); }
+
+/* Draw the marks inside the painted disc, independently of font metrics and hit area. */
+.traffic { display: flex; gap: 8px; flex-shrink: 0; }
+.traffic button {
+ position: relative; width: 12px; height: 12px; padding: 0; border: 1px solid #0002;
+ border-radius: 50%; cursor: pointer; color: #211500bf;
+ box-shadow: inset 0 1px 1px #fff3;
+}
+.close { background-color: var(--mac-traffic-close); }
+.minimize { background-color: var(--mac-traffic-minimize); }
+.maximize { background-color: var(--mac-traffic-zoom); }
+.window-frame:not(.active) .traffic:not(:hover,:focus-within) button { background-color: var(--mac-traffic-muted); }
+.traffic button::after, .traffic button:not(.minimize)::before {
+ content: ""; position: absolute; inset: 42% 14%; background: currentColor; opacity: 0;
+}
+.traffic:is(:hover,:focus-within) button::after, .traffic:is(:hover,:focus-within) button::before,
+.compact .traffic button::after, .compact .traffic button::before { opacity: 1; }
+.traffic .close::before { transform: rotate(45deg); }
+.traffic .close::after { transform: rotate(-45deg); }
+.traffic button.maximize::before, .traffic button.maximize::after {
+ inset: 15%; clip-path: polygon(0 0, 74% 0, 0 74%);
+}
+.traffic .maximize::after { transform: rotate(180deg); }
+.maximized .traffic button.maximize::before, .maximized .traffic button.maximize::after {
+ clip-path: polygon(43% 43%, 43% 0, 0 43%);
+}
+.snap-controls { display: flex; gap: 2px; flex-shrink: 0; margin-left: auto; }
+.snap-controls button {
+ border: 0; border-radius: 4px; background: transparent; color: inherit;
+ cursor: pointer; display: grid; place-items: center; padding: 4px 5px;
+}
+.snap-controls button:hover, .snap-controls button[aria-pressed=true] { background: var(--mac-selection-soft); color: var(--mac-accent-ink); }
+.window-title button:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: 2px; }
+.window-snap-preview { position: fixed; pointer-events: none; border: 2px solid var(--mac-focus); background: var(--mac-selection-soft); opacity: .6; border-radius: var(--mac-radius-window); }
 .window-resize-edge{position:absolute;z-index:3;touch-action:none;user-select:none;-webkit-user-select:none}
 .resize-n,.resize-s{height:5px;left:14px;right:14px;cursor:ns-resize}.resize-n{top:0}.resize-s{bottom:0}
 .resize-w,.resize-e{width:5px;top:14px;bottom:14px;cursor:ew-resize}.resize-w{left:0}.resize-e{right:0}
@@ -220,30 +265,31 @@ onBeforeUnmount(()=>{stopMotion();cancel();window.removeEventListener('resize',o
 .compact .window-description { display: none; }
 .compact .traffic { gap: 0; }
 .compact .traffic button { width: 40px; height: 40px; border: 10px solid transparent; background-clip: padding-box; }
-.compact .traffic button::after {
- position: absolute; inset: 0; display: grid; place-items: center;
- color: #251d12; font: 600 14px/1 var(--mac-font);
+@media (forced-colors: active) {
+ .window-frame .traffic button::before, .window-frame .traffic button::after { opacity: 1; forced-color-adjust: none; background: ButtonText; }
+ .window-frame.active { border-color: Highlight; }
+ .snap-controls button[aria-pressed=true] { outline: 1px solid Highlight; }
 }
 @media(prefers-reduced-motion:no-preference){
+ .window-frame:not(.mac-window-enter-active,.mac-window-leave-active) { transition: box-shadow .15s, border-color .15s; }
+ .window-title { transition: color .15s, background-color .15s; }
+ .traffic button { transition: background-color .12s; }
  .mac-window-enter-active,.mac-window-leave-active{transition:opacity .18s ease,filter .18s ease,scale .18s cubic-bezier(.2,.8,.2,1),translate .18s cubic-bezier(.2,.8,.2,1);filter:brightness(1);scale:1;translate:0 0;transform-origin:50% 50%}
  .mac-window-enter-from,.mac-window-leave-to{opacity:0;filter:brightness(.97);scale:var(--window-end-scale,.97);translate:var(--window-end-x,0px) var(--window-end-y,8px)}
- .mac-window-leave-active.dock-motion,.mac-window-enter-active.dock-motion{transition:none;scale:1;translate:0;transform-origin:50% 50%;animation-duration:.22s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both}
- .mac-window-leave-active.dock-motion{animation-name:mac-window-genie-out}
- .mac-window-enter-active.dock-motion{animation-name:mac-window-genie-in}
+ .mac-window-leave-active.dock-motion,.mac-window-enter-active.dock-motion {
+  transition: none; scale: 1; translate: 0; animation: mac-window-genie .22s linear both;
+ }
+ .mac-window-enter-active.dock-motion { animation-direction: reverse; }
  .mac-window-leave-active,.mac-window-enter-active.dock-motion{pointer-events:none}
  .window-snap-preview{animation:preview-in .12s ease-out}
  @keyframes preview-in{from{opacity:0}}
- @keyframes mac-window-genie-out{
-  0%{opacity:1;transform:translate(0,0) scaleX(1) scaleY(1)}
-  42%{opacity:.96;transform:translate(calc(var(--window-end-x,0px)*.18),calc(var(--window-end-y,0px)*.12)) scaleX(.94) scaleY(.78)}
-  72%{opacity:.72;transform:translate(calc(var(--window-end-x,0px)*.65),calc(var(--window-end-y,0px)*.56)) scaleX(.42) scaleY(.48)}
-  100%{opacity:0;transform:translate(var(--window-end-x,0px),var(--window-end-y,0px)) scaleX(.09) scaleY(.07)}
- }
- @keyframes mac-window-genie-in{
-  0%{opacity:0;transform:translate(var(--window-end-x,0px),var(--window-end-y,0px)) scaleX(.09) scaleY(.07)}
-  28%{opacity:.72;transform:translate(calc(var(--window-end-x,0px)*.65),calc(var(--window-end-y,0px)*.56)) scaleX(.42) scaleY(.48)}
-  58%{opacity:.96;transform:translate(calc(var(--window-end-x,0px)*.18),calc(var(--window-end-y,0px)*.12)) scaleX(.94) scaleY(.78)}
-  100%{opacity:1;transform:translate(0,0) scaleX(1) scaleY(1)}
+ /* Narrow first, then pull the remaining height into the measured Dock target. */
+ @keyframes mac-window-genie {
+  0% { opacity: 1; transform: translate(0,0) scale(1); animation-timing-function: ease-in; }
+  32% { opacity: 1; transform: translate(calc(var(--window-end-x)*.14),calc(var(--window-end-y)*.1)) scale(.8,.94); }
+  62% { opacity: .94; transform: translate(calc(var(--window-end-x)*.52),calc(var(--window-end-y)*.43)) scale(.38,.66); }
+  84% { opacity: .72; transform: translate(calc(var(--window-end-x)*.86),calc(var(--window-end-y)*.82)) scale(.16,.31); animation-timing-function: ease-out; }
+  100% { opacity: 0; transform: translate(var(--window-end-x),var(--window-end-y)) scale(.09,.07); }
  }
 }
 </style>
