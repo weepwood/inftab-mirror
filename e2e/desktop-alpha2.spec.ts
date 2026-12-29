@@ -684,6 +684,90 @@ test('mac desktop menus and settings navigation use real actions and adapt to co
  }
 })
 
+test('the blank desktop opens wallpaper settings and only sorts names on request', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    if (localStorage.getItem('inftab.home-workspaces.v1')) return
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ hiddenLauncherIds: ['weather'] }))
+    localStorage.setItem('inftab.launcher-order.v1', JSON.stringify(['todos', 'notes', 'calendar']))
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([{
+      id: 'default', name: '主页', itemIds: [],
+      desktop: { version: 1, snap: false, positions: { weather: { x: 17, y: 21 } } },
+    }]))
+  })
+  await page.goto('/')
+  const canvas = page.locator('.desktop-canvas')
+  const openMenu = () => canvas.click({ button: 'right', position: { x: 36, y: 48 } })
+  const read = () => page.evaluate(() => ({
+    positions: JSON.parse(localStorage.getItem('inftab.home-workspaces.v1')!)[0].desktop.positions,
+    order: localStorage.getItem('inftab.launcher-order.v1'),
+  }))
+  const before = await read()
+  await openMenu()
+  await page.getByRole('menuitem', { name: '更换墙纸…' }).click()
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await expect(settings.getByRole('region', { name: '墙纸' })).toBeVisible()
+  await settings.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  await page.reload()
+  await expect(canvas).toBeVisible()
+  expect(await read()).toEqual(before)
+  const icons = canvas.locator('.desktop-icon')
+  const names = await icons.evaluateAll(nodes => nodes.map(node => ({
+    id: node.getAttribute('data-item-id')!, name: node.querySelector('.desktop-label')!.textContent!,
+  })))
+  expect(names.length).toBeGreaterThan(2)
+  expect(names.map(item => item.id)).not.toContain('weather')
+  const sorted = [...names].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  expect(sorted).not.toEqual(names)
+  await openMenu()
+  await page.getByRole('menuitem', { name: '按名称整理' }).click()
+  await expect.poll(async () => Object.keys((await read()).positions).length).toBe(names.length + 1)
+  const after = await read()
+  expect(after.order).toBe(before.order)
+  expect(after.positions.weather).toEqual({ x: 17, y: 21 })
+  const { width, rows } = await page.locator('.desktop-surface').evaluate(el => ({
+    width: el.clientWidth, rows: Math.floor(el.clientHeight / 96),
+  }))
+  sorted.forEach(({ id }, i) => expect(after.positions[id]).toEqual({
+    x: width - (1 + Math.floor(i / rows)) * 96, y: i % rows * 96,
+  }))
+  expect(await icons.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-item-id')))).toEqual(names.map(item => item.id))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.mac-shell')).toHaveClass(/compact/)
+  await page.reload()
+  await expect(icons).toHaveCount(names.length)
+  expect(await read()).toEqual(after)
+})
+
+test('dismissing a single notification or a group leaves a live storage error actionable', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    localStorage.setItem('inftab.todos.v1', JSON.stringify(['甲', '乙'].map((title, i) => ({ id: 't' + i, title, done: false }))))
+    const save = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'inftab.todos.v1') throw new DOMException('Storage quota exceeded', 'QuotaExceededError')
+      save.call(this, key, value)
+    }
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '打开通知中心' }).click()
+  const center = page.getByRole('dialog', { name: '通知中心' })
+  for (const task of ['甲', '乙']) await center.getByRole('checkbox', { name: '完成待办：' + task }).click()
+  const warning = center.getByRole('alert')
+  await expect(warning).toContainText('本地数据未能保存')
+  await center.getByRole('button', { name: '关闭通知，已完成 · 甲' }).click()
+  await expect(center.getByRole('button', { name: '关闭通知中心' })).toBeFocused()
+  await expect(center.locator('.notification-row')).toHaveCount(1)
+  await expect(center.locator('.notification-row')).toContainText('已完成 · 乙')
+  await expect(warning.getByRole('button', { name: '导出备份' })).toBeEnabled()
+  await center.getByRole('button', { name: '清除待办事项通知' }).click()
+  await expect(center.getByText('本次会话暂无通知')).toBeVisible()
+  await expect(warning.getByRole('button', { name: '导出备份' })).toBeEnabled()
+  await center.getByRole('button', { name: '关闭通知中心' }).click()
+  await expect(page.locator('.storage-error-toast')).toContainText('本地数据未能保存')
+})
+
 test('right aligned arrangement is explicit and persists without losing desktop entries',async({page})=>{
  await page.setViewportSize({width:1440,height:900})
  await page.goto('/')

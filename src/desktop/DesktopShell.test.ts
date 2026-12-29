@@ -34,6 +34,57 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('routes wallpaper settings from the blank desktop only and restores focus without saving', async () => {
+  const shell = setup()
+  await shell.get('[data-item-id=a]').trigger('keydown', { key: 'ContextMenu' })
+  expect(shell.get('.desktop-menu').text()).not.toMatch(/更换墙纸|按名称整理/)
+  await shell.get('.desktop-menu').trigger('keydown', { key: 'Escape' })
+  await shell.get('.desktop-canvas').trigger('contextmenu')
+  await shell.findAll('.desktop-menu [role=menuitem]').find(b => b.text() === '更换墙纸…')!.trigger('click')
+  expect(shell.find('.desktop-menu').exists()).toBe(false)
+  expect(document.activeElement).toBe(shell.get('.desktop-surface').element)
+  expect(shell.emitted('run')).toEqual([['settings:wallpaper']])
+  expect(shell.emitted('layout')).toBeUndefined()
+})
+
+it('only arranges visible desktop titles on request, preserving nested positions and launcher order across resize', async () => {
+  let measure!: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback }
+    observe() {}
+    disconnect() {}
+  })
+  const shell = setup()
+  const surface = shell.get('.desktop-surface').element
+  let width = 480
+  Object.defineProperties(surface, { clientWidth: { get: () => width }, clientHeight: { value: 192 } })
+  const child = { ...folder, id: 'child', title: '阿', parentId: folder.id }
+  const positions = { child: { x: 12, y: 14 }, hidden: { x: 71, y: 14 } }
+  await shell.setProps({
+    items: [{ ...folder, folder }, { ...child, folder: child }, { ...link('a'), title: '笔记' }, { ...link('b'), title: '安全' }],
+    layout: { version: 1, snap: false, positions },
+  })
+  measure()
+  await nextTick()
+  expect(shell.find('[data-item-id=child]').exists()).toBe(false)
+  await shell.get('.desktop-canvas').trigger('contextmenu')
+  expect(shell.emitted('layout')).toBeUndefined()
+  await shell.get('.desktop-menu').trigger('keydown', { key: 'End' })
+  expect(document.activeElement?.textContent).toBe('按名称整理')
+  await shell.findAll('.desktop-menu button').find(b => b.text() === '按名称整理')!.trigger('click')
+  const arranged = { version: 1, snap: false, positions: {
+    ...positions, b: { x: 384, y: 0 }, a: { x: 384, y: 96 }, folder: { x: 288, y: 0 },
+  } }
+  expect(shell.emitted('layout')).toEqual([[arranged]])
+  await shell.setProps({ layout: arranged })
+  width = 288
+  measure()
+  await nextTick()
+  expect(shell.emitted('layout')).toHaveLength(1)
+  expect(shell.emitted('order')).toBeUndefined()
+  expect(shell.findAll('.desktop-icon').map(icon => icon.attributes('data-item-id'))).toEqual(['folder', 'a', 'b'])
+})
+
 it('keeps context focus on the invoking icon and excludes built-ins from batch actions', async () => {
   const shell = setup()
   const first = shell.get<HTMLButtonElement>('[data-item-id="a"]')

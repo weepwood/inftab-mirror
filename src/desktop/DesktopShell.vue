@@ -7,7 +7,7 @@ import { folderParents } from '../data/folderTree'
 import { describeDockDrop, dockPointerTarget, setDockDragData, type DockDropHandler } from '../data/dockDrop'
 import type { HomeWorkspace } from '../data/homeWorkspaces'
 import { useCompactShell, useDockPreview } from '../shell/shellState'
-import { cell, arrangeFromRight, projectGrid, resolvePoints, fitPoint, freshLayout, normalizeLayout, translateGroup, type Point, type DesktopLayout } from './layout'
+import { cell, arrangeDesktop, projectGrid, resolvePoints, fitPoint, freshLayout, normalizeLayout, translateGroup, type Point, type DesktopLayout } from './layout'
 const compact = useCompactShell()
 const dropTarget = useDockPreview()
 const props = defineProps<{items: LauncherItem[]; workspaceId: string; workspaces?: HomeWorkspace[]; layout?: DesktopLayout; pinned?:string[]; dockDrop?:DockDropHandler; blocked?:boolean; showNames?:boolean}>()
@@ -49,10 +49,9 @@ const failedIcons = ref<Record<string,string>>({})
 const fallback = legacyLayout() ?? freshLayout()
 const layout = computed(() => props.layout ?? fallback)
 function update(next: DesktopLayout) { emit('layout', next) }
-function arrangeRight(){
- if(dragging)return
- const positions=arrangeFromRight(visibleItems.value.map(i=>i.id),width.value,surface.value?.clientHeight??height.value)
- update({...layout.value,positions:{...layout.value.positions,...positions}})
+function arrangeRight(byName = false) {
+  if (dragging) return
+  update(arrangeDesktop(layout.value, visibleItems.value, width.value, height.value, byName))
 }
 function legacyLayout() {
   if (props.layout) return
@@ -414,10 +413,16 @@ watch(visibleIds, (ids, previous) => {
       <button role="menuitem" @click="menuAction(()=>emit('run','add'))">新建快捷入口</button>
       <button role="menuitem" @click="menuAction(()=>emit('create'))">新建文件夹</button>
       <button role="menuitem" @click="menuAction(()=>emit('finder'))">打开 Finder</button>
+      <template v-if="!menu.item">
+        <hr />
+        <button role="menuitem" @click="menuAction(()=>emit('run','settings:wallpaper'))">更换墙纸…</button>
+      </template>
       <button role="menuitem" @click="menuAction(()=>emit('run','layout'))">布局与小组件…</button>
       <template v-if="!compact">
+        <hr />
         <button role="menuitem" :aria-pressed="layout.snap" @click="menuAction(()=>update({...layout,snap:!layout.snap}))">网格吸附</button>
         <button role="menuitem" @click="menuAction(arrangeRight)">整理图标</button>
+        <button v-if="!menu.item" role="menuitem" @click="menuAction(()=>arrangeRight(true))">按名称整理</button>
       </template>
       <template v-if="selectedItems.length <= 1 && (menu.item?.shortcut||menu.item?.folder)"><button role="menuitem" @click="editMenuItem()">编辑</button><button role="menuitem" @click="editMenuItem(true)">删除</button></template>
     </div>

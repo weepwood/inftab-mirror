@@ -1,5 +1,48 @@
 import { expect, test } from '@playwright/test'
 
+test('Control Center changes only the global name preference across workspace switches', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem('inftab.home-workspaces.v1')) return
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+      { id: 'default', name: '主页', itemIds: [], layout: { columns: 4 } },
+      { id: 'work', name: '工作', itemIds: [], layout: { showNames: false } },
+    ]))
+    localStorage.setItem('inftab.active-home-workspace.v1', '"work"')
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ showNames: true }))
+  })
+  await page.goto('/')
+  const workspace = page.locator('.home-workspace-trigger')
+  const controls = page.getByRole('button', { name: '控制中心', exact: true })
+  const names = page.getByRole('menuitem', { name: '图标名称（全局）' })
+  const labels = page.locator('.desktop-label')
+  await expect(workspace).toHaveText('工作')
+  await expect(page.locator('.desktop-icon').first()).toBeVisible()
+  await controls.click()
+  for (const pressed of ['false', 'true']) {
+    await names.click()
+    await expect(names).toHaveAttribute('aria-pressed', pressed)
+    await expect(names).toHaveAccessibleDescription('当前工作区已覆盖，隐藏图标名称')
+    await expect(labels).toHaveCount(0)
+  }
+  await names.press('Escape')
+  await expect(controls).toBeFocused()
+  await workspace.click()
+  await page.getByRole('button', { name: '切换到 主页', exact: true }).click()
+  await expect(labels.first()).toBeVisible()
+  await controls.click()
+  await expect(names).toHaveAccessibleDescription('当前工作区的图标名称跟随全局设置')
+  await names.click()
+  await expect(labels).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('inftab.preferences.v1')!).showNames)).toBe(false)
+  await page.reload()
+  await expect(workspace).toHaveText('主页')
+  await controls.click()
+  await expect(names).toHaveAttribute('aria-pressed', 'false')
+  const layouts = await page.evaluate(() => JSON.parse(localStorage.getItem('inftab.home-workspaces.v1')!)
+    .map((space: { layout: unknown }) => space.layout))
+  expect(layouts).toEqual([{ columns: 4 }, { showNames: false }])
+})
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 480 }, { width: 320, height: 360 }]) {
   test(`Mission Control remains usable at ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)

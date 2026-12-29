@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { cell, fitPoint, normalizeLayout, arrangeFromRight, projectGrid } from './layout'
+import { cell, fitPoint, normalizeLayout, arrangeDesktop, arrangeFromRight, projectGrid } from './layout'
 describe('desktop layout', () => {
   it.each([308, 378, 756, 832])('packs rows in reading order at %i px, including overflow', width => {
     const ids = Array.from({ length: 500 }, (_, index) => 'item-' + index)
@@ -65,6 +65,30 @@ describe('desktop group movement', () => {
 })
 
 describe('explicit right-aligned arrangement',()=>{
+ it('sorts Chinese titles in pinyin order, retaining launcher order for ties and hidden coordinates', () => {
+  const visible = [
+    { id: 'z', title: '资料' }, { id: 'second', title: '笔记' },
+    { id: 'a', title: '安全' }, { id: 'first', title: '笔记' },
+  ]
+  const layout = { version: 1 as const, snap: false, positions: { hidden: { x: 321, y: 456 }, a: { x: 1, y: 2 } } }
+  const before = structuredClone({ visible, layout })
+  expect(arrangeDesktop(layout, visible, 192, 192, true)).toEqual({
+    version: 1, snap: false, positions: {
+      hidden: { x: 321, y: 456 }, a: { x: 96, y: 0 }, second: { x: 96, y: 96 },
+      first: { x: 0, y: 0 }, z: { x: 0, y: 96 },
+    },
+  })
+  expect(arrangeDesktop(layout, visible, 192, 192, false).positions.z).toEqual({ x: 96, y: 0 })
+  expect({ visible, layout }).toEqual(before)
+ })
+ it('places all named entries below the fold without collisions or gaps on overflow', () => {
+  const ids = Array.from({ length: 500 }, (_, i) => String(i).padStart(3, '0'))
+  const visible = ids.map(id => ({ id, title: '资料' + id })).reverse()
+  const { positions } = arrangeDesktop({ version: 1, snap: true, positions: {} }, visible, 202, 192, true)
+  expect(positions).toEqual(arrangeFromRight(ids, 202, 192))
+  expect(positions['004']).toEqual({ x: 106, y: 192 })
+  expect(new Set(Object.values(positions).map(p => p.x + ':' + p.y)).size).toBe(ids.length)
+ })
  it('fills rightmost column first and preserves every item on overflow',()=>{
   expect(arrangeFromRight(['a','b','c','d','e'],192,192)).toEqual({a:{x:96,y:0},b:{x:96,y:96},c:{x:0,y:0},d:{x:0,y:96},e:{x:96,y:192}})
  })

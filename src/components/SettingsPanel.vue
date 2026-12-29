@@ -77,6 +77,7 @@ const shortcuts = {
     打开或确认: 'Enter',
     切换焦点: 'Tab / Shift+Tab',
     菜单与工作区导航: '方向键 / Home / End',
+    控制中心导航: '↑ ↓ / Home / End',
     操作菜单: 'Shift+F10 / 菜单键',
   },
   '桌面、Launchpad 与 Dock': {
@@ -357,7 +358,7 @@ async function readBackup(event: Event) {
     <div v-show="activeGroup === 'motion'" class="settings-group" data-group="motion" role="region" aria-label="动态效果">
       <h2>动态效果</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>动画与反馈</h3><p>控制翻页效果和 Dock 悬停动效</p></div></div>
+      <div class="section-heading"><div><h3>动画与反馈</h3><p>紧凑模式暂停 Dock 放大。自动隐藏仅在桌面鼠标模式下生效。</p></div></div>
       <p class="settings-subheading">翻页效果</p>
       <label v-for="effect in transitionEffects" :key="effect.id" class="toggle-row transition-option">
         <span>{{ effect.label }}</span><input type="radio" name="page-transition-effect" :checked="preferences.pageTransitionEffect === effect.id" @change="setTransitionEffect(effect.id)" />
@@ -411,7 +412,7 @@ async function readBackup(event: Event) {
       <div class="section-heading"><div><h3>添加入口</h3><p>添加新的入口或把多个入口收进文件夹</p></div></div>
       <button class="settings-add-shortcut" type="button" @click="emit('addShortcut')"><span aria-hidden="true"><Plus :size="16" /></span> 添加快捷入口</button>
       <button class="settings-add-shortcut folder-add-button" type="button" @click="emit('addFolder')"><span aria-hidden="true"><FolderPlus :size="16" /></span> 新建文件夹</button>
-      <p class="wallpaper-note">在桌面或 Launchpad 上右键单击或长按图标，可编辑入口或固定到 Dock。</p>
+      <p class="wallpaper-note">右键或长按图标可编辑或固定到 Dock。右键桌面空白处可更换墙纸，非紧凑模式下还可按名称整理。</p>
     </section>
 
     <section class="settings-section">
@@ -424,7 +425,7 @@ async function readBackup(event: Event) {
     </section>
 
     <section class="settings-section">
-      <div class="section-heading"><div><h3>图标与网格</h3><p>调整 Launchpad 网格。桌面共用图标大小和名称显示，保留已有坐标。</p></div></div>
+      <div class="section-heading"><div><h3>图标与网格</h3><p>桌面和 Launchpad 共用图标大小和名称显示设置。工作区的独立布局优先，可在控制中心打开「布局与小组件」调整。</p></div></div>
       <RangeField label="每行图标" :min="2" :max="12" :step="1" :model-value="preferences.columns" unit="" @update:model-value="update('columns',$event)" />
       <RangeField label="每页行数" :min="1" :max="8" :step="1" :model-value="preferences.rows" unit="" @update:model-value="update('rows',$event)" />
       <RangeField label="图标大小" :min="32" :max="160" :step="2" :model-value="preferences.iconSize" unit="px" @update:model-value="update('iconSize',$event)" />
@@ -439,7 +440,7 @@ async function readBackup(event: Event) {
     <div v-show="activeGroup === 'components'" class="settings-group" data-group="components" role="region" aria-label="桌面与 Dock">
       <h2>桌面与 Dock</h2>
     <section class="settings-section">
-      <div class="section-heading"><div><h3>桌面小组件</h3><p>选择要固定在桌面的概览组件</p></div></div>
+      <div class="section-heading"><div><h3>桌面小组件</h3><p>桌面与通知中心共用已固定的小组件</p></div></div>
       <div class="home-widget-presets" aria-label="首页小组件方案">
         <button v-for="preset in homeWidgetPresets" :key="preset.title" class="button-secondary" type="button" :aria-label="`应用${preset.title}组件方案`" @click="applyHomeWidgetPreset(preset.widgetIds)">
           {{ preset.title }}

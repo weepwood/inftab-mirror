@@ -7,7 +7,7 @@ import type { WindowView } from '../desktop/windowManager'
 import WindowMenu from './WindowMenu.vue'
 import { primaryModifier, useCompactShell } from './shellState'
 
-const props = defineProps<{ preferences: Preferences; blocked: boolean; launchpad: boolean; view?: WindowView }>()
+const props = defineProps<{ preferences: Preferences; showNamesOverride: boolean | undefined; blocked: boolean; launchpad: boolean; view?: WindowView }>()
 const emit = defineEmits<{ run: [id: string]; activate: [id: number]; update: [patch: Partial<Preferences>] }>()
 const application = computed(() => props.launchpad ? 'Launchpad' : props.view?.name)
 const root = ref<HTMLElement>()
@@ -24,7 +24,12 @@ const groups = computed<Record<string, string[][]>>(() => compact.value
   ? { Inftab: menus.Inftab, 更多: [...menus.文件, ...menus.显示, menus.窗口[0]!] }
   : menus)
 const labels = computed(() => Object.keys(groups.value))
-const switches = { dockMagnification: 'Dock 放大', dockAutoHide: '自动隐藏 Dock', showNames: '图标名称', showClock: '显示时间和日期' }
+const switches = computed(() => ({
+  dockMagnification: ['Dock 放大', compact.value ? 'dock-status' : undefined],
+  dockAutoHide: ['自动隐藏 Dock', 'dock-status'],
+  showNames: ['图标名称（全局）', 'name-status'],
+  showClock: ['显示时间和日期'],
+}))
 function close(restore = false) {
   const previous = active.value
   active.value = ''
@@ -98,8 +103,21 @@ onBeforeUnmount(() => {
           <button v-for="(title, mode) in { light: '浅色', dark: '深色', system: '自动' }" :key="mode"
             role="menuitem" :aria-pressed="preferences.themeMode === mode" @click="emit('update', {themeMode: mode})">{{ title }}</button>
         </div>
-        <button v-for="(title, key) in switches" :key="key" :data-control="key" role="menuitem" :aria-pressed="preferences[key]"
+        <button v-for="([title, description], key) in switches" :key="key" :data-control="key" role="menuitem"
+          :aria-pressed="preferences[key]" :aria-describedby="description"
           @click="emit('update', { [key]: !preferences[key] })">{{ title }}<i /></button>
+        <small>
+          <span id="name-status">{{ showNamesOverride === undefined
+            ? '当前工作区的图标名称跟随全局设置'
+            : '当前工作区已覆盖，' + (showNamesOverride ? '显示' : '隐藏') + '图标名称' }}</span>
+          <span id="dock-status">{{ compact ? '紧凑模式下暂停 Dock 放大和自动隐藏'
+            : launchpad ? 'Launchpad 中暂停自动隐藏 Dock' : '仅在桌面使用鼠标时自动隐藏 Dock' }}</span>
+        </small>
+        <div class="control-links">
+          <button role="menuitem" @click="run('settings:appearance')">外观设置…</button>
+          <button role="menuitem" @click="run('settings:motion')">Dock 设置…</button>
+          <button role="menuitem" @click="run('layout')">布局与小组件…</button>
+        </div>
       </div>
     </div>
     <slot name="clock" />

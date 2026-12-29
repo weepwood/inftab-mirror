@@ -97,3 +97,11 @@ export function arrangeFromRight(ids:string[],width:number,height:number):Record
   const slot = rightSlot(width, height)
   return Object.fromEntries(ids.map((id, i) => [id, slot(i)]))
 }
+
+/** Only an explicit menu action commits positions. Keep hidden entries and
+ * use the original launcher order to break ties between identical titles. */
+export function arrangeDesktop(layout: DesktopLayout, visible: readonly { id: string; title: string }[], width: number, height: number, byName: boolean): DesktopLayout {
+  const items = byName ? [...visible].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN')) : visible
+  const positions = arrangeFromRight(items.map(item => item.id), width, height)
+  return { ...layout, positions: { ...layout.positions, ...positions } }
+}

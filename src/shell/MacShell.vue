@@ -91,11 +91,12 @@ const widgetColumn = ref<HTMLElement>()
 const alertColumn = ref<HTMLElement>()
 // Session history is deliberately separate from live, actionable save errors.
 const notifications = reactive<NotificationGroups>(new Map())
+let notificationId = 0
 function notify(panel: PanelId, text: string, targetId?: string) {
   const messages = notifications.get(panel) ?? []
   const time = new Date().toTimeString().slice(0, 5)
   notifications.delete(panel)
-  notifications.set(panel, [{ text, targetId, time }, ...messages.slice(0, 2)])
+  notifications.set(panel, [{ id: ++notificationId, text, targetId, time }, ...messages.slice(0, 2)])
 }
 function toggleTodo(id: string) {
   workspace.toggleTodo(id)
@@ -110,9 +111,11 @@ function closeNotifications() {
   notificationsOpen.value = false
   void nextTick(() => notificationTrigger.value?.focus())
 }
-function clearNotifications(id?: PanelId) {
-  if (id) notifications.delete(id)
-  else notifications.clear()
+function clearNotifications(panel?: PanelId, id?: number) {
+  if (!panel) return notifications.clear()
+  const remaining = id === undefined ? undefined : notifications.get(panel)?.filter(message => message.id !== id)
+  if (remaining?.length) notifications.set(panel, remaining)
+  else notifications.delete(panel)
 }
 const pendingBackup = shallowRef<import('../data/backup').WorkspaceBackup>()
 const layoutEditorOpen = ref(false)
@@ -673,6 +676,7 @@ async function runCommand(id: string) {
   else if (id === 'desktop:folder') openFolderEditor()
   else if (id === 'desktop:overview') requestOverview()
   else if (id === 'launchpad') toggleLaunchpad()
+  else if (id.startsWith('settings:')) openPanel('settings', id.slice(9))
   else if (id.startsWith('panel:')) openPanel(id.slice(6) as PanelId)
   else if (id.startsWith('record:')) {
     const [, kind, recordId] = /^record:(workspace|note|todo):(.+)$/s.exec(id) ?? []
@@ -851,7 +855,8 @@ onBeforeUnmount(() => {
     <a class="skip-link" :inert="overlayOpen || overviewOpen || undefined" href="#main-content">跳到快捷入口</a>
     <h1 class="visually-hidden">Infinity 新标签页</h1>
     <div class="background-shade"></div>
-    <MenuBar v-if="!minimalMode" :view="running" @activate="activateWindow" :preferences="preferences" :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
+    <MenuBar v-if="!minimalMode" :view="running" @activate="activateWindow" :preferences="preferences" :show-names-override="activeHomeWorkspace.layout?.showNames"
+      :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
       <button type="button" class="home-workspace-trigger mission-control-trigger" :aria-label="`打开 Mission Control，当前：${activeHomeWorkspace.name}`" :aria-expanded="overviewOpen" aria-haspopup="dialog" title="Mission Control (F3)" @click="runCommand('desktop:overview')"><span>{{ activeHomeWorkspace.name }}</span></button>
       <template #clock>
         <button ref="notificationTrigger" class="notification-trigger" :class="{ 'has-notices': notifications.size }"
@@ -939,11 +944,10 @@ onBeforeUnmount(() => {
 
     <dialog v-if="notificationsOpen" class="notification-center" aria-label="通知中心"
       @vue:mounted="showModal($event.el)" @keydown="handleOverlayKeydown" @cancel.prevent="closeNotifications" @click.self="closeNotifications">
-      <NotificationCenter :timer="focusTimer" :groups="notifications" @open="openPanel" @close="closeNotifications" @clear="clearNotifications">
+      <NotificationCenter :timer="focusTimer" :groups="notifications" :pinned="!!preferences.homeWidgetIds.length"
+        @open="openPanel" @close="closeNotifications" @clear="clearNotifications">
         <template #alerts><div ref="alertColumn" class="notification-alerts" /></template>
         <div ref="widgetColumn" />
-        <button v-if="!preferences.homeWidgetIds.length" class="notification-widgets"
-          @click="openPanel('settings', 'components')">添加小组件</button>
       </NotificationCenter>
     </dialog>
 

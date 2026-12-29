@@ -1,4 +1,35 @@
 import { expect, test } from '@playwright/test'
+
+test('Control Center opens the current layout and Notification Center keeps widget editing available', async ({ page }) => {
+  await page.goto('/')
+  const notifications = page.getByRole('button', { name: '打开通知中心' })
+  const center = page.getByRole('dialog', { name: '通知中心' })
+  await notifications.click()
+  await expect(center.getByText('本次会话暂无通知')).toBeVisible()
+  await center.getByRole('button', { name: '添加小组件' }).click()
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await expect(settings.getByRole('region', { name: '桌面与 Dock' })).toBeVisible()
+  await settings.getByLabel('显示待办概览小组件').check()
+  await settings.getByRole('button', { name: '关闭窗口', exact: true }).click()
+
+  await page.getByRole('button', { name: '控制中心', exact: true }).click()
+  await page.getByRole('menuitem', { name: '布局与小组件…' }).click()
+  const editor = page.getByRole('dialog', { name: '首页布局编辑' })
+  await editor.getByLabel('跟随全局布局').uncheck()
+  await editor.getByLabel('显示网站名称').uncheck()
+  await editor.getByRole('button', { name: '保存布局与组件' }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(page.locator('.desktop-label')).toHaveCount(0)
+  const draft = page.getByRole('textbox', { name: '快速添加待办' })
+  await draft.fill('未提交的草稿')
+  await notifications.click()
+  await expect(center.getByRole('textbox', { name: '快速添加待办' })).toHaveValue('未提交的草稿')
+  await center.getByRole('button', { name: '编辑小组件' }).click()
+  await expect(center).toHaveCount(0)
+  await expect(settings.getByLabel('显示待办概览小组件')).toBeChecked()
+  await expect(draft).toHaveValue('未提交的草稿')
+})
+
 test('layout editor cancels drafts, saves independent layout and manages shared widgets', async ({ page }) => {
   await page.goto('/')
   const open = async () => {

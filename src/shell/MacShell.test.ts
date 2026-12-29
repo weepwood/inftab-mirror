@@ -336,11 +336,22 @@ it('navigates menus by keyboard and applies real control center preferences', as
   expect(document.activeElement).toBe(app.get('[data-menu="显示"]').element)
   await app.get('[data-menu="控制中心"]').trigger('click')
   const button = (text: string) => app.findAll('.control-center button').find(b => b.text() === text)!
-  expect(app.findAll('.control-center [role=menuitem]')).toHaveLength(7)
+  expect(app.findAll('.control-center [role=menuitem][aria-pressed]')).toHaveLength(7)
+  expect(app.findAll('.control-center [role=menuitem]').map(b => b.text())).toEqual([
+    '浅色', '深色', '自动', 'Dock 放大', '自动隐藏 Dock', '图标名称（全局）', '显示时间和日期',
+    '外观设置…', 'Dock 设置…', '布局与小组件…',
+  ])
   await button('浅色').trigger('keydown', { key: 'End' })
-  expect(document.activeElement).toBe(button('显示时间和日期').element)
-  await button('显示时间和日期').trigger('keydown', { key: 'ArrowDown' })
+  expect(document.activeElement).toBe(button('布局与小组件…').element)
+  await button('布局与小组件…').trigger('keydown', { key: 'ArrowDown' })
   expect(document.activeElement).toBe(button('浅色').element)
+  for (const item of app.findAll('.control-center [aria-pressed]')) {
+    expect(document.activeElement).toBe(item.element)
+    await item.trigger('keydown', { key: 'ArrowDown' })
+  }
+  expect(document.activeElement).toBe(button('外观设置…').element)
+  await button('外观设置…').trigger('keydown', { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(button('显示时间和日期').element)
   await button('自动').trigger('click')
   expect(button('自动').attributes('aria-pressed')).toBe('true')
   await button('深色').trigger('click')
@@ -364,10 +375,104 @@ it('navigates menus by keyboard and applies real control center preferences', as
   expect(JSON.parse(localStorage.getItem(preferences)!)).toMatchObject({themeMode:'dark',dockAutoHide:true,showClock:true})
 })
 
+describe('Control Center', () => {
+  const trigger = '[data-menu="控制中心"]'
+  const names = '[data-control=showNames]'
+  const spaces = 'inftab.home-workspaces.v1'
+
+  it.each([false, true])('keeps an explicit showNames=%s override even when the global switch matches it', async local => {
+    const layout = { showNames: local, columns: 4 }
+    localStorage.setItem(spaces, JSON.stringify([{ id: 'default', name: '独立布局', itemIds: [], layout }]))
+    localStorage.setItem(preferences, JSON.stringify({ showNames: !local }))
+    await start()
+    const icons = app.findAll('.desktop-icon').length
+    expect(icons).toBeGreaterThan(0)
+    await app.get(trigger).trigger('click')
+    expect(app.get(names).attributes('aria-describedby')).toBe('name-status')
+    expect(app.get(names).attributes('aria-pressed')).toBe(String(!local))
+    for (const global of [local, !local]) {
+      await app.get(names).trigger('click')
+      expect(app.get(names).attributes('aria-pressed')).toBe(String(global))
+      expect(app.get('#name-status').text()).toBe('当前工作区已覆盖，' + (local ? '显示' : '隐藏') + '图标名称')
+      expect(app.findAll('.desktop-label')).toHaveLength(local ? icons : 0)
+      window.dispatchEvent(new Event('pagehide'))
+      expect(JSON.parse(localStorage.getItem(preferences)!).showNames).toBe(global)
+      expect(JSON.parse(localStorage.getItem(spaces)!)[0].layout).toEqual(layout)
+    }
+    await app.findAll('.control-links button').find(b => b.text() === '布局与小组件…')!.trigger('click')
+    await loaded('.layout-editor')
+    expect(app.find('.control-center').exists()).toBe(false)
+    expect(app.get('.layout-editor').text()).toContain('独立布局')
+    expect(app.get<HTMLInputElement>('.editor-check input').element.checked).toBe(false)
+    expect(app.get<HTMLInputElement>('fieldset .editor-check input').element.checked).toBe(local)
+  })
+
+  it('applies global visibility when only the column count is overridden', async () => {
+    localStorage.setItem(spaces, JSON.stringify([{ id: 'default', name: '主页', itemIds: [], layout: { columns: 3 } }]))
+    await start()
+    const count = app.findAll('.desktop-icon').length
+    expect(count).toBeGreaterThan(0)
+    await app.get(trigger).trigger('click')
+    expect(app.get('#name-status').text()).toContain('跟随全局')
+    expect(app.findAll('.desktop-label')).toHaveLength(count)
+    await app.get(names).trigger('click')
+    expect(app.findAll('.desktop-label')).toHaveLength(0)
+    await app.get(names).trigger('click')
+    expect(app.findAll('.desktop-label')).toHaveLength(count)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(JSON.parse(localStorage.getItem(spaces)!)[0].layout).toEqual({ columns: 3 })
+  })
+
+  it('explains compact and Launchpad limits without changing Dock preferences', async () => {
+    const prefs = { dockMagnification: true, dockAutoHide: true }
+    localStorage.setItem(preferences, JSON.stringify(prefs))
+    vi.stubGlobal('innerWidth', 320)
+    await start()
+    await app.get(trigger).trigger('click')
+    expect(app.get('#dock-status').text()).toContain('紧凑模式下暂停 Dock 放大和自动隐藏')
+    for (const control of Object.keys(prefs)) {
+      const button = app.get('[data-control=' + control + ']')
+      expect(button.attributes('aria-pressed')).toBe('true')
+      expect(button.attributes('aria-describedby')).toBe('dock-status')
+    }
+    expect(app.get('.home-dock').classes()).toContain('magnification-off')
+    vi.stubGlobal('innerWidth', 1440)
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(app.find('.control-center').exists()).toBe(false)
+    expect(app.get('.home-dock').classes()).not.toContain('magnification-off')
+    await app.get(trigger).trigger('click')
+    expect(app.get('#dock-status').text()).toContain('桌面使用鼠标')
+    await app.get(trigger).trigger('click')
+    await app.get(pad).trigger('click')
+    await loaded('.launchpad')
+    await app.get(trigger).trigger('click')
+    expect(app.get('#dock-status').text()).toContain('Launchpad 中暂停自动隐藏')
+    expect(app.get('.home-dock').classes()).not.toContain('dock-auto-hide')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(JSON.parse(localStorage.getItem(preferences)!)).toEqual(prefs)
+  })
+
+  it('retargets one settings window from Control Center and the blank desktop', async () => {
+    await start()
+    for (const [title, section] of [['Dock 设置…', 'motion'], ['外观设置…', 'appearance'], ['更换墙纸…', 'wallpaper']]) {
+      if (section === 'wallpaper') await app.get('.desktop-canvas').trigger('contextmenu')
+      else await app.get(trigger).trigger('click')
+      await app.findAll('[role=menuitem]').find(b => b.text() === title)!.trigger('click')
+      await loaded('.settings-nav [data-section=' + section + '][aria-current=true]')
+      expect(app.find('.desktop-menu,.control-center').exists()).toBe(false)
+      expect(app.findAll('.window-frame[data-panel=settings]')).toHaveLength(1)
+    }
+    await app.get('[data-section=keyboard]').trigger('click')
+    expect(app.get('[data-group=keyboard]').text()).toContain('控制中心导航↑ ↓ / Home / End')
+  })
+})
+
 describe('Notification Center', () => {
   const trigger = '.notification-trigger'
   const center = '.notification-center'
   const close = '[aria-label="关闭通知中心"]'
+  const messageButton = '.notification-row > button:first-child'
   const taskKey = 'inftab.todos.v1'
   const open = async () => {
     await app.get(trigger).trigger('click')
@@ -429,12 +534,68 @@ describe('Notification Center', () => {
     }
     await open()
     expect(app.find('.home-widget-shelf').exists()).toBe(false)
+    expect(app.get('.notification-widgets').text()).toBe('添加小组件')
     await app.get('.notification-widgets').trigger('click')
     await loaded('.settings-nav [data-section=components][aria-current=true]')
     expect(app.find(center).exists()).toBe(false)
     expect(request).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem(preferences)!)).toEqual({ showClock: false })
+  })
+
+  it('keeps widget settings available when pinned and returns the same draft to the desktop', async () => {
+    localStorage.setItem(preferences, JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    await start()
+    const draft = app.get<HTMLInputElement>('.widget-todo-add input')
+    await draft.setValue('保留草稿')
+    await open()
+    expect(app.get('.notification-widgets').text()).toBe('编辑小组件')
+    await app.get('.notification-widgets').trigger('click')
+    await loaded('.settings-nav [data-section=components][aria-current=true]')
+    expect(app.find(center).exists()).toBe(false)
+    expect(app.get('.desktop-layer .widget-todo-add input').element).toBe(draft.element)
+    expect(draft.element.value).toBe('保留草稿')
+  })
+
+  it('dismisses just the chosen notice and removes the empty group without touching a save warning', async () => {
+    localStorage.setItem(preferences, JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    localStorage.setItem(taskKey, JSON.stringify(['甲', '乙', '丙'].map((title, i) => ({ id: 't' + i, title, done: false }))))
+    await start()
+    window.dispatchEvent(new CustomEvent(storageWriteErrorEvent, { detail: { key: 'inftab.notes.v1', conflict: true } }))
+    await open()
+    const warning = app.get('.notification-alerts [role=alert]').element
+    for (const id of ['t0', 't1', 't2']) await app.get('.notification-center [data-todo-id=' + id + ']').setValue(true)
+    const dismiss = async (title: string) => {
+      await app.get('[aria-label="关闭通知，已完成 · ' + title + '"]').trigger('click')
+      expect(document.activeElement).toBe(app.get(close).element)
+      expect(app.get('.notification-alerts [role=alert]').element).toBe(warning)
+      expect(app.find('.tool-window').exists()).toBe(false)
+    }
+    await dismiss('乙')
+    expect(app.findAll(messageButton).map(b => b.get('span').text())).toEqual(['已完成 · 丙', '已完成 · 甲'])
+    expect(app.get(trigger).classes()).toContain('has-notices')
+    await dismiss('丙')
+    expect(app.findAll(messageButton)).toHaveLength(1)
+    await dismiss('甲')
+    expect(app.find('.notification-group').exists()).toBe(false)
+    expect(app.get('.notification-empty').text()).toContain('本次会话暂无通知')
+    expect(app.get(trigger).classes()).not.toContain('has-notices')
+    expect(app.get('.notification-alerts .storage-error-export').text()).toBe('导出备份')
+  })
+
+  it('keeps same-title notices attached to the right task when a newer one arrives', async () => {
+    localStorage.setItem(preferences, JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    localStorage.setItem(taskKey, JSON.stringify(['first', 'second'].map(id => ({ id, title: '同名待办', done: false }))))
+    await start()
+    await open()
+    await app.get('.notification-center [data-todo-id=first]').setValue(true)
+    const firstDismiss = app.get('.notification-row button:last-child')
+    await app.get('.notification-center [data-todo-id=second]').setValue(true)
+    expect(app.findAll('.notification-row button:last-child')[1]!.element).toBe(firstDismiss.element)
+    await firstDismiss.trigger('click')
+    expect(app.findAll(messageButton)).toHaveLength(1)
+    await app.get(messageButton).trigger('click')
+    await loaded('.tool-window.active[data-panel=todos] .spotlight-target[data-todo-id=second]')
   })
 
   it('keeps export failures actionable and routes a successful backup to data settings', async () => {
@@ -450,10 +611,10 @@ describe('Notification Center', () => {
     await vi.waitFor(() => expect(app.get('.notification-alerts').text()).toContain('下载失败'))
     expect(app.find('.notification-group').exists()).toBe(false)
     await app.get('.notification-alerts .storage-error-export').trigger('click')
-    await loaded('.notification-group > button')
+    await loaded(messageButton)
     expect(download).toHaveBeenCalledTimes(2)
     expect(app.get('.notification-group').text()).toContain('已发起备份下载')
-    await app.get('.notification-group > button').trigger('click')
+    await app.get(messageButton).trigger('click')
     expect(app.find(center).exists()).toBe(false)
     expect(app.findAll('.window-frame')).toHaveLength(1)
     expect(settings.get('[data-section=data]').attributes('aria-current')).toBe('true')
@@ -521,7 +682,7 @@ describe('Notification Center', () => {
     expect(app.get(trigger).classes()).toContain('has-notices')
     await open()
     expect(app.findAll('.notification-group')).toHaveLength(1)
-    const messages = app.findAll('.notification-group > button')
+    const messages = app.findAll(messageButton)
     expect(messages.map(button => button.get('span').text())).toEqual(['已完成 · Task d', '已完成 · Task c', '已完成 · Task b'])
     expect(messages[0]!.get('time').text()).toMatch(/^\d{2}:\d{2}$/)
     await messages[1]!.trigger('click')
@@ -530,7 +691,7 @@ describe('Notification Center', () => {
     expect(todos.get('.spotlight-target').attributes('data-todo-id')).toBe('c')
     expect(document.activeElement).toBe(todos.get('.spotlight-target .todo-check').element)
     await open()
-    expect(app.findAll('.notification-group > button')).toHaveLength(3)
+    expect(app.findAll(messageButton)).toHaveLength(3)
     app.unmount()
     await start()
     await open()

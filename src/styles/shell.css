@@ -282,6 +282,29 @@ button:not(.window-menu-item) + .window-menu-item,
 .control-center button i::before { content: ""; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0003; }
 .control-center [aria-pressed=true] i { background: var(--mac-selection); }
 .control-center [aria-pressed=true] i::before { transform: translateX(12px); }
+.control-center small, .control-links { grid-column: 1 / -1; }
+.control-center small {
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.control-center small span { display: block; }
+.control-center small span:first-child { color: var(--mac-ink); font-weight: 550; }
+.control-links {
+  display: flex;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--mac-separator);
+  padding-top: 6px;
+}
+.control-links button {
+  flex: 1 0 auto;
+  width: auto;
+  justify-content: center;
+  padding: 7px 4px;
+  color: var(--mac-accent-ink);
+}
 
 /* Keep the close button in view while the whole widget column scrolls. */
 .notification-center {
@@ -378,12 +401,21 @@ button:not(.window-menu-item) + .window-menu-item,
 .notification-empty { text-align: center; color: var(--mac-muted); margin: 20px 0; }
 .notification-group { padding: 6px; }
 .notification-group > header { padding-left: 10px; }
-.notification-group > button {
+.notification-row { display: flex; align-items: center; }
+.notification-row button:first-child {
   display: flex;
   gap: 10px;
   align-items: baseline;
-  width: 100%;
+  min-width: 0;
+  flex: 1;
   text-align: left;
+}
+.notification-row button:last-child {
+  flex: none;
+  width: 32px;
+  border-radius: 50%;
+  color: var(--mac-muted);
+  font-size: 18px;
 }
 .notification-group button span {
   white-space: nowrap;
@@ -391,10 +423,17 @@ button:not(.window-menu-item) + .window-menu-item,
   overflow: hidden;
 }
 .notification-group time { margin-left: auto; color: var(--mac-muted); font-size: var(--mac-size-label); }
-.notification-widgets { width: 100%; }
-.notification-panel > header button:hover, .notification-body :is(.notification-focus,.notification-group button,.notification-widgets):hover {
+.notification-panel > .notification-widgets {
+  flex: none;
+  margin: 0 12px 12px;
+  color: var(--mac-accent-ink);
+  background: var(--bar-hover);
+}
+.notification-panel > header button:is(:hover,:focus-visible),
+.notification-panel :is(.notification-widgets,.notification-focus,.notification-group button):is(:hover,:focus-visible) {
   background: var(--mac-selection-soft);
 }
+.notification-row button:last-child:is(:hover,:focus-visible) { color: var(--mac-ink); }
 .notification-body .home-widget-shelf { grid-template-columns: minmax(0,1fr); }
 .mac-shell .notification-alerts :is(.storage-error-toast,.window-limit) {
   position: static;
@@ -411,6 +450,7 @@ button:not(.window-menu-item) + .window-menu-item,
   @keyframes show-notifications { from { transform: translateX(32px); opacity: 0; } }
 }
 .compact .notification-panel :is(.notification-group button,.notification-widgets) { min-height: 40px; }
+.compact .notification-row button:last-child { width: 40px; }
 
 /* Desktop coordinates are relative to this unobstructed, scrollable surface. */
 .desktop-layer {
@@ -444,6 +484,7 @@ button:not(.window-menu-item) + .window-menu-item,
 .mac-shell .desktop-icon:focus-visible .desktop-symbol { outline: 2px solid white; outline-offset: 2px; }
 .mac-shell .desktop-menu { width: 192px; font-weight: 400; line-height: 1.25; }
 .mac-shell .desktop-menu button { padding: 6px 10px; cursor: default; }
+.desktop-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--mac-separator); }
 .desktop-menu [aria-pressed=true]::after { content: "✓"; float: right; }
 .finish-arrange, .exit-minimal {
   position: fixed;
@@ -969,6 +1010,8 @@ button:not(.window-menu-item) + .window-menu-item,
     --dock-clearance: calc(77px + env(safe-area-inset-bottom));
   }
   .compact .home-dock { --dock-icon-size: min(var(--dock-size-setting),36px); --dock-bottom: max(2px,env(safe-area-inset-bottom)); }
+  .compact .menu-bar .control-center { gap: 6px; padding-block: 8px; }
+  .compact .control-center > button { gap: 5px; padding-block: 9px; }
   .compact .desktop-layer { top: calc(var(--bar-height) + 4px); }
   .compact .launchpad { padding-top: calc(var(--bar-height) + 4px); }
   .compact .launchpad-filter { height: 32px; }
