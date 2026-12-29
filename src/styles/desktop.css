@@ -756,3 +756,68 @@
   .appearance-picker input { position: static; width: auto; height: auto; opacity: 1; }
   .appearance-preview { display: none; }
 }
+
+/* Keep the current desktop visible behind the application strip. */
+.mac-shell .mission-control:has(.app-switcher) {
+  background: #09172930;
+  padding: max(12px, env(safe-area-inset-top)) max(10px, var(--safe-x)) max(12px, env(safe-area-inset-bottom));
+  &::before, &::after { display: none; }
+}
+.app-switcher {
+  --tile: clamp(84px, 9vw, 112px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+  padding: 10px;
+  color: var(--mac-ink);
+  border: 1px solid var(--mac-glass-edge);
+  border-radius: 24px;
+  box-shadow: var(--mac-shadow-active);
+  background: var(--mac-sheen, none), var(--mac-menu);
+  backdrop-filter: var(--mac-menu-filter, none);
+}
+.app-switcher button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  width: var(--tile);
+  padding: 10px 4px 7px;
+  border: 0;
+  border-radius: 16px;
+  color: inherit;
+  background: transparent;
+}
+.app-switcher .builtin {
+  display: grid;
+  place-items: center;
+  width: 70%;
+  aspect-ratio: 1;
+  margin-bottom: 9px;
+}
+.app-switcher :is(strong, small) {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.app-switcher small { font-size: var(--mac-size-caption); color: var(--mac-muted); }
+.app-switcher button:hover { background: var(--mac-inactive-selection); }
+.mac-shell .app-switcher button:focus {
+  background: var(--mac-selection-soft);
+  outline: 2px solid var(--mac-focus);
+  outline-offset: -2px;
+}
+@media (max-height: 480px) {
+  .app-switcher { --tile: 82px; }
+  .app-switcher .builtin { width: 54%; }
+}
+@media (forced-colors: active) {
+  .app-switcher { background: Canvas; border-color: CanvasText; }
+  .mac-shell .app-switcher button:focus { outline-color: Highlight; }
+}

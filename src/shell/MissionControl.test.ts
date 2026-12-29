@@ -5,7 +5,7 @@ import { compactShell } from './shellState'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { wallpaperChoices } from '../data/defaults'
 import MissionControl from './MissionControl.vue'
-import { emptyWindows, openWindow, windowView } from '../desktop/windowManager'
+import { emptyWindows, hideApplication, openWindow, updateWindow, windowView } from '../desktop/windowManager'
 
 const spaces = [
   { id: 'default', name: '主页', itemIds: ['notes'] },
@@ -23,6 +23,83 @@ function setup(compact = false) {
 }
 
 describe('MissionControl', () => {
+  it('leaves focus with the opener if saving a Space unmounts the overview', async () => {
+    const opener = document.body.appendChild(document.createElement('button'))
+    const w = setup()
+    await w.get('.mission-space-add').trigger('click')
+    await w.get('[data-space-name]').setValue('项目')
+    const submitted = w.get('form').trigger('submit')
+    w.unmount()
+    wrapper = undefined
+    opener.focus()
+    await submitted
+    await nextTick()
+    expect(saveSpace).toHaveBeenCalledWith('', '项目')
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('skips the current app at the end of the list when switching backwards', async () => {
+    const hidden = hideApplication(openWindow(state, { workspaceId: 'work' }), 'finder')
+    const { apps } = windowView(hidden, 'default', spaces)
+    wrapper = mount(MissionControl, { attachTo: document.body, props: {
+      saveSpace, workspaces: spaces, activeId: 'default', windows: apps, step: -1,
+    } })
+    const [finder, notes] = wrapper.findAll('.app-switcher button')
+    expect(notes!.attributes('aria-current')).toBe('true')
+    expect(finder!.text()).toContain('已隐藏')
+    expect(document.activeElement).toBe(finder!.element)
+    await finder!.trigger('keydown', { key: 'Tab', shiftKey: true, metaKey: true })
+    expect(document.activeElement).toBe(notes!.element)
+    await notes!.trigger('keydown', { key: 'Tab', metaKey: true })
+    expect(document.activeElement).toBe(finder!.element)
+    await finder!.trigger('keyup', { key: 'Meta', isComposing: true })
+    expect(wrapper.emitted('activate')).toBeUndefined()
+    await finder!.trigger('keyup', { key: 'Meta' })
+    expect(wrapper.emitted('activate')).toEqual([[2]])
+  })
+
+  it('focuses only Finder cards in App Exposé and wraps arrow navigation without activating them', async () => {
+    const all = openWindow(openWindow(state, { workspaceId: 'default' }), { workspaceId: 'work' })
+    const view = windowView(updateWindow(all, 3, { minimized: true }), 'default', spaces)
+    wrapper = mount(MissionControl, { attachTo: document.body, props: {
+      saveSpace, workspaces: spaces, activeId: 'default', windows: view.forApp('finder'), filteredApp: true,
+    } })
+    const active = wrapper.get('[data-window-id="2"]')
+    const other = wrapper.get('[data-window-id="3"]')
+    expect(wrapper.get('.mission-header strong').text()).toBe('Finder 的窗口')
+    expect(wrapper.find('[data-window-id="1"]').exists()).toBe(false)
+    expect(other.text()).toContain('已最小化')
+    expect(document.activeElement).toBe(active.element)
+    await active.trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(other.element)
+    await other.trigger('keydown', { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(active.element)
+    await active.trigger('keydown', { key: 'Home' })
+    expect(document.activeElement).toBe(other.element)
+    await other.trigger('keydown', { key: 'End' })
+    expect(document.activeElement).toBe(active.element)
+    await active.trigger('keydown', { key: 'ArrowDown', isComposing: true })
+    await active.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(document.activeElement).toBe(active.element)
+    expect(wrapper.emitted('activate')).toBeUndefined()
+    await active.trigger('keydown', { key: 'ArrowLeft' })
+    await other.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('activate')).toEqual([[3]])
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
+  it('starts on a hidden app’s first window and keeps hidden and minimized captions distinct', () => {
+    const all = openWindow(openWindow(state, { workspaceId: 'default' }), { workspaceId: 'work' })
+    const view = windowView(hideApplication(updateWindow(all, 2, { minimized: true }), 'finder'), 'default', spaces)
+    wrapper = mount(MissionControl, { attachTo: document.body, props: {
+      saveSpace, workspaces: spaces, activeId: 'default', windows: view.forApp('finder'), filteredApp: true,
+    } })
+    expect(document.activeElement).toBe(wrapper.get('[data-window-id="3"]').element)
+    expect(wrapper.get('[data-window-id="3"]').text()).toContain('已隐藏')
+    expect(wrapper.get('[data-window-id="2"]').text()).toContain('已隐藏 已最小化')
+    expect(wrapper.find('.mission-window-card.is-active').exists()).toBe(false)
+  })
+
   it('offers a touch action for moving a window without drag or activation', async () => {
     const w = setup(true)
     expect(w.get('.mission-window-card').attributes('draggable')).toBe('false')

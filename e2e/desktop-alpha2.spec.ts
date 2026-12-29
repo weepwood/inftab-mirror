@@ -163,6 +163,109 @@ test('independent Finder windows restore from overview and preserve navigation',
  await expect(active.locator('.finder-title strong')).toHaveText('Window folder')
 })
 
+test.describe('Application menu and App Exposé', () => {
+  test('hidden and minimized windows still count towards the eight-window limit', async ({ page }) => {
+    await page.addInitScript(() => {
+      const tools = ['notes', 'todos', 'habits', 'countdowns', 'calendar', 'calculator', 'focus-timer']
+      sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({
+        windows: [...tools.map(panelId => ({ panelId, minimized: true })), { workspaceId: 'default' }],
+      }))
+    })
+    await page.goto('/')
+    const frames = page.locator('.window-frame')
+    const appMenu = page.locator('[data-menu="Inftab"]')
+    await expect(frames).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '隐藏 Finder' }).click()
+    await expect(page.locator('.window-frame[inert]')).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '系统设置…' }).click()
+    await expect(page.locator('.window-limit')).toContainText('最多打开 8 个窗口')
+    await expect(frames).toHaveCount(8)
+    await expect(page.locator('.window-frame[data-panel=settings]')).toHaveCount(0)
+    await page.locator('[data-menu="窗口"]').click()
+    await page.getByRole('menuitem', { name: /切换应用/ }).click()
+    const switcher = page.getByRole('dialog', { name: '应用切换器' })
+    await expect(switcher.getByRole('button')).toHaveCount(8)
+    await switcher.getByRole('button', { name: /Finder.*已隐藏/ }).click()
+    await expect(page.locator('.finder.active')).toBeFocused()
+    await expect(frames).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '退出 Finder' }).click()
+    await expect(frames).toHaveCount(7)
+    await openSystemSettings(page)
+    await expect(frames).toHaveCount(8)
+    await expect(page.locator('.window-limit')).toHaveCount(0)
+  })
+
+  for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768], [390, 844], [844, 390]] as const) {
+    for (const themeMode of ['light', 'dark']) {
+      test(`restores a hidden Finder group at ${width}x${height} in ${themeMode} mode`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.addInitScript(themeMode => {
+          localStorage.setItem('inftab.preferences.v1', JSON.stringify({ themeMode, dockItemIds: ['notes'] }))
+          localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+            { id: 'default', name: '主页', itemIds: ['notes'] }, { id: 'work', name: '工作', itemIds: [] },
+          ]))
+          sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({ windows: [
+            { workspaceId: 'work', spaceId: 'default', minimized: true },
+            { workspaceId: 'default', spaceId: 'default' },
+          ] }))
+        }, themeMode)
+        await page.goto('/')
+        const capture = async (name: string) => info.attach(name, {
+          body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png',
+        })
+        const menu = page.locator('[data-menu="窗口"], [data-menu="更多"]')
+        const finder = page.locator('.finder.active')
+        const search = finder.getByLabel('搜索 Finder')
+        const dock = page.locator('[data-system="desktop:finder"]')
+        await search.fill('保留查询')
+        await page.locator('[data-menu="Inftab"]').click()
+        await page.getByRole('menuitem', { name: '关于 Finder' }).click()
+        await expect(page.locator('.app-info')).toContainText('2 个窗口 · 主页')
+        await capture('application-menu')
+        await page.getByRole('menuitem', { name: '隐藏 Finder' }).click()
+        await expect(page.locator('.finder[inert]')).toHaveCount(2)
+        await expect(dock).toHaveAccessibleDescription('已隐藏')
+        await expect(dock).toHaveAttribute('data-running', 'true')
+        await page.locator('[data-dock-item-id="notes"]').click()
+        await expect(page.locator('.window-frame.active .note-add')).toBeVisible()
+        await expect(page.locator('.active-app')).toHaveText('笔记')
+        await menu.click()
+        await expect(page.locator('.window-menu-item').filter({ hasText: '已隐藏 · 已最小化' })).toHaveCount(1)
+        await page.getByRole('menuitem', { name: /切换应用/ }).click()
+        const switcher = page.getByRole('dialog', { name: '应用切换器' })
+        await expect(switcher.locator('strong')).toHaveText(['笔记', 'Finder'])
+        await capture('app-switcher')
+        await switcher.getByRole('button', { name: /Finder.*已隐藏/ }).click()
+        await expect(finder).toBeFocused()
+        await expect(search).toHaveValue('保留查询')
+        await expect(page.locator('.finder[inert]')).toHaveCount(1)
+        await expect(dock.locator('.dock-running-dot')).toHaveAttribute('data-state', 'current')
+        await capture('finder-restored')
+        await menu.click()
+        await page.getByRole('menuitem', { name: /显示 Finder 的全部窗口/ }).click()
+        const overview = page.getByRole('dialog', { name: 'Mission Control' })
+        await expect(overview.locator('.mission-header strong')).toHaveText('Finder 的窗口')
+        await expect(overview.locator('.mission-window-card')).toHaveCount(2)
+        await expect(overview.locator('[data-preview=finder]')).toHaveCount(2)
+        await expect(overview.locator('.mission-window-card.is-active')).toBeFocused()
+        await capture('app-expose')
+        await page.keyboard.press('ArrowDown')
+        await expect(overview.locator('.mission-window-card.is-minimized')).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(finder.locator('.finder-title strong')).toHaveText('工作')
+        await menu.click()
+        await page.getByRole('menuitem', { name: /切换同应用窗口/ }).click()
+        await expect(search).toHaveValue('保留查询')
+        await expect(finder).toBeFocused()
+      })
+    }
+  }
+})
+
 test('Spotlight opens Finder and window overview',async({page})=>{
  await page.goto('/')
  await page.getByRole('button',{name:'打开 Spotlight'}).click()

@@ -81,6 +81,10 @@ const shortcuts = {
     操作菜单: 'Shift+F10 / 菜单键',
   },
   '桌面、Launchpad 与 Dock': {
+    切换应用: mac ? '窗口菜单 / ⌘Tab' : '窗口或更多菜单',
+    选择应用: '方向键 / Enter',
+    切换同应用窗口: mod + '`',
+    'App Exposé': mac ? '⌃↓' : 'Ctrl+↓',
     桌面移动图标: mac ? '⌥方向键' : 'Alt+方向键',
     页内最大化或还原: '点击绿色按钮 / 双击标题栏',
     窗口布局: '悬停或长按绿色按钮 / 聚焦后按 ↓',
@@ -386,6 +390,7 @@ async function readBackup(event: Event) {
 
     <div v-if="activeGroup === 'keyboard'" class="settings-group" data-group="keyboard" role="region" aria-label="快捷键">
       <h2>快捷键</h2>
+      <p>系统保留键仅在浏览器收到按键时可用。也可从「窗口」或「更多」菜单切换应用和窗口。</p>
       <table v-for="(rows, group) in shortcuts" :key="group" class="settings-section">
         <caption>{{ group }}</caption>
         <tbody><tr v-for="(keys, action) in rows" :key="action">

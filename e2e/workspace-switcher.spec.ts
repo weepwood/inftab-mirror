@@ -1,5 +1,62 @@
 import { expect, test } from '@playwright/test'
 
+test('the app switcher and App Exposé return to the chosen Finder and its Space', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('inftab.window-session.v1')) return
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+      { id: 'default', name: '主页', itemIds: [] }, { id: 'work', name: '工作', itemIds: [] },
+    ]))
+    sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({ windows: [
+      { workspaceId: 'default', spaceId: 'default' }, { workspaceId: 'work', spaceId: 'work' },
+      { panelId: 'notes', workspaceId: 'default', spaceId: 'default' },
+    ] }))
+  })
+  await page.goto('/')
+  const space = page.locator('.mission-control-trigger')
+  const finder = page.locator('.finder.active')
+  const action = async (name: RegExp) => {
+    await page.locator('[data-menu="窗口"]').click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  await expect(page.locator('.window-frame.active[data-panel=notes] .note-add')).toBeVisible()
+  await expect(space).toHaveText('主页')
+  await action(/切换应用/)
+  const switcher = page.getByRole('dialog', { name: '应用切换器' })
+  await expect(switcher.locator('strong')).toHaveText(['笔记', 'Finder'])
+  await switcher.getByRole('button', { name: /Finder.*工作/ }).click()
+  await expect(space).toHaveText('工作')
+  await expect(finder).toBeFocused()
+  await finder.getByLabel('搜索 Finder').fill('工作查询')
+
+  await action(/显示 Finder 的全部窗口/)
+  const cards = page.locator('.mission-window-card')
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(cards.last()).toBeFocused()
+  await expect(cards.last()).toContainText('主页')
+  await page.keyboard.press('Enter')
+  await expect(space).toHaveText('主页')
+  await expect(finder).toBeFocused()
+  await expect(finder.getByLabel('搜索 Finder')).toHaveValue('')
+  await action(/切换同应用窗口/)
+  await expect(space).toHaveText('工作')
+  await expect(finder.getByLabel('搜索 Finder')).toHaveValue('工作查询')
+
+  await page.locator('[data-menu="Inftab"]').click()
+  await page.getByRole('menuitem', { name: '隐藏 Finder' }).click()
+  await expect(page.locator('[data-system="desktop:finder"]')).toHaveAccessibleDescription('已隐藏')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('inftab.active-home-workspace.v1'))).toBe('"work"')
+  const session = await page.evaluate(() => JSON.parse(sessionStorage.getItem('inftab.window-session.v1')!))
+  expect(session.windows).toHaveLength(3)
+  expect(JSON.stringify(session)).not.toContain('hidden')
+  await page.reload()
+  await expect(space).toHaveText('工作')
+  await expect(finder).toBeVisible()
+  await expect(page.locator('.finder')).toHaveCount(2)
+  await expect(page.locator('.window-frame[data-panel=notes]')).toHaveCount(1)
+})
+
 test('Control Center changes only the global name preference across workspace switches', async ({ page }) => {
   await page.addInitScript(() => {
     if (localStorage.getItem('inftab.home-workspaces.v1')) return

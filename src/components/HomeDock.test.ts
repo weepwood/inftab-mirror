@@ -4,7 +4,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LauncherItem } from '../types'
 import HomeDock from './HomeDock.vue'
-import { emptyWindows, openWindow, updateWindow, windowView } from '../desktop/windowManager'
+import { emptyWindows, hideApplication, openWindow, updateWindow, windowView } from '../desktop/windowManager'
 import { applyDockDrop } from '../data/dockDrop'
 
 let wrapper: VueWrapper | undefined
@@ -698,6 +698,32 @@ describe('application actions in the Dock', () => {
   const view = windowView(updateWindow(state, 1, { minimized: true }), 'home', spaces)
   const menu = () => document.querySelector<HTMLElement>('.dock-context-menu')!
   const actions = () => Array.from(menu().querySelectorAll('button'))
+
+  it('keeps the running dot and distinguishes showing a hidden app from restoring one window', async () => {
+    const both = updateWindow(openWindow(state, { workspaceId: 'home' }), 3, { minimized: true })
+    wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [], view: windowView(both, 'work', spaces) } })
+    const finder = wrapper.get('[data-system="desktop:finder"]')
+    expect(finder.get('.dock-running-dot').attributes('data-state')).toBe('current')
+    await finder.trigger('contextmenu')
+    actions().find(b => b.textContent === '隐藏')!.click()
+    await nextTick()
+    expect(wrapper.emitted('hide')).toEqual([['finder']])
+    expect(wrapper.emitted('quit')).toBeUndefined()
+    expect(document.activeElement).toBe(finder.element)
+    await wrapper.setProps({ view: windowView(hideApplication(both, 'finder'), 'work', spaces) })
+    expect(finder.attributes('data-running')).toBe('true')
+    expect(finder.get('.dock-running-dot').attributes('data-state')).toBe('hidden')
+    expect(finder.attributes('aria-description')).toBe('已隐藏')
+    await finder.trigger('contextmenu')
+    expect(menu().textContent).toContain('已隐藏 · 已最小化 · 主页')
+    expect(actions().map(b => b.textContent)).not.toContain('隐藏')
+    actions().find(b => b.textContent === '显示应用')!.click()
+    expect(wrapper.emitted('show')).toEqual([['finder']])
+    expect(wrapper.emitted('activate')).toBeUndefined()
+    await finder.trigger('click')
+    await wrapper.get('[data-window="3"]').trigger('click')
+    expect(wrapper.emitted('activate')).toEqual([[1], [3]])
+  })
 
   it('uses global pin capacity, skips the disabled action and restores keyboard focus', async () => {
     const pinned = Array.from({ length: 24 }, (_, i) => 'other-' + i)

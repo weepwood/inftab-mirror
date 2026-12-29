@@ -31,7 +31,7 @@ const props = withDefaults(defineProps<{
   iconGap: 2,
   darkTheme: false,
 })
-const emit = defineEmits<{ run: [id: string]; activate: [id: number]; overview: [app: WindowApp]; quit: [app: WindowApp]; open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
+const emit = defineEmits<{ run: [id: string]; activate: [id: number]; overview: [app: WindowApp]; hide: [app: WindowApp]; show: [app: WindowApp]; quit: [app: WindowApp]; open: [item: LauncherItem, event?: MouseEvent]; remove: [id: string]; reorder: [sourceId: string, targetId?: string, after?: boolean] }>()
 type DockItem = LauncherItem & { system?: 'desktop:finder' | 'launchpad'; windowId?: number }
 const systemItems: DockItem[] = [
   { id: 'finder', title: 'Finder', mark: '', color: '', system: 'desktop:finder' },
@@ -57,11 +57,12 @@ function indicator(item: DockItem) {
   if (item.system === 'launchpad') return 'current'
   const windows = props.view?.forApp(appId(item))
   const group = item.windowId ? windows?.filter(w => w.id === item.windowId) : windows
+  if (group?.[0]?.hidden) return 'hidden'
   if (group?.every(w => w.minimized)) return 'minimized'
   if (!props.launchpad && group?.some(w => w.current)) return 'current'
 }
 function openItem(item: DockItem, event?: MouseEvent) {
-  const finder = item.system === 'desktop:finder' && props.view?.forApp('finder').at(-1)
+  const finder = item.system === 'desktop:finder' && props.view?.apps.find(w => w.app === 'finder')
   if (finder) emit('activate', finder.id)
   else if (item.system) emit('run', item.system)
   else if (item.windowId) emit('activate', item.windowId)
@@ -540,8 +541,10 @@ function handleItemKeydown(event: KeyboardEvent, item: DockItem) {
 }
 
 function openContextItem(item = contextItem.value, event?: MouseEvent) {
+  const hidden = contextWindows.value?.[0]
   closeContextMenu(true)
-  if (item) openItem(item, event)
+  if (hidden?.hidden) emit('show', hidden.app)
+  else if (item) openItem(item, event)
 }
 
 function togglePin() {
@@ -598,6 +601,7 @@ onBeforeUnmount(() => {
           :aria-expanded="item.folder && folderPath[0]?.id === item.id"
           :aria-label="item.system ? item.title : (item.windowId ? '显示' : '打开') + launcherLabel(item)"
           :data-running="running(item) || undefined"
+          :aria-description="indicator(item) === 'hidden' ? '已隐藏' : undefined"
           :draggable="pinnedItem(item)"
           @dragstart="pinnedItem(item) && startDrag($event, item.id)"
           @dragend="endDrag"
@@ -654,12 +658,13 @@ onBeforeUnmount(() => {
           </footer>
         </template>
         <template v-else>
-          <button type="button" role="menuitem" @click="openContextItem()">{{contextItem.system === 'launchpad' && launchpad ? '显示桌面' : running(contextItem) ? '显示窗口' : '打开'}}</button>
+          <button type="button" role="menuitem" @click="openContextItem()">{{contextItem.system === 'launchpad' && launchpad ? '显示桌面' : contextWindows?.[0]?.hidden ? '显示应用' : running(contextItem) ? '显示窗口' : '打开'}}</button>
           <WindowMenu :windows="contextWindows" @activate="closeContextMenu(); emit('activate', $event)" />
           <button v-if="pinned" type="button" role="menuitem" class="danger" :aria-label="`从 Dock 移除${contextItem.title}`" @click="togglePin"><X :size="14" /> 从 Dock 移除</button>
           <button v-else-if="pinId" type="button" role="menuitem" :disabled="full" @click="togglePin">{{ full ? 'Dock 已满' : '固定到 Dock' }}</button>
           <template v-if="contextWindows?.length">
             <button type="button" role="menuitem" @click="emit('overview', contextWindows[0].app); closeContextMenu(true)">显示全部窗口</button>
+            <button v-if="!contextWindows[0].hidden" type="button" role="menuitem" @click="emit('hide', contextWindows[0].app); closeContextMenu(true)">隐藏</button>
             <button type="button" role="menuitem" @click="emit('quit', contextWindows[0].app); closeContextMenu(true)">退出</button>
           </template>
         </template>

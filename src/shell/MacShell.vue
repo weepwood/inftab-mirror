@@ -22,7 +22,7 @@ import type { HomeWidgetId, HomeWidgetSize, LauncherItem, Shortcut, ShortcutFold
 
 import { compactShell, dockPreview, hasWindowSession, initialSurface, type Surface } from './shellState'
 import type { NotificationGroups } from './NotificationCenter.vue'
-import type { DesktopWindow, WindowApp, WindowRequest, WindowView } from '../desktop/windowManager'
+import type { DesktopWindow, OverviewRequest, WindowAction, WindowApp, WindowRequest, WindowView } from '../desktop/windowManager'
 
 const lazyHome = (loader: Parameters<typeof lazyPluginComponent>[0], name: string, retry = false) => lazyPluginComponent(loader, '正在加载' + name + '…', name + (retry ? '暂时无法加载，请重试。' : '暂时无法加载。'))
 
@@ -34,7 +34,7 @@ const ClockWidget = lazyHome(() => import('../components/ClockWidget.vue'), '时
 const DesktopWindows = lazyHome(() => import('../desktop/DesktopWindows.vue'), '桌面窗口', true)
 const windowRequest = shallowRef<WindowRequest>()
 let windowSequence = 0
-const overviewRequest = shallowRef<{ app?: WindowApp }>()
+const overviewRequest = shallowRef<OverviewRequest>()
 const overviewOpen = ref(false)
 const restoreWindows = hasWindowSession()
 const running = shallowRef<WindowView>()
@@ -418,8 +418,8 @@ function setRecoveryPending(pending: boolean) {
 function activateWindow(id: number) {
   requestWindow({ workspaceId: activeHomeWorkspaceId.value, windowId: id })
 }
-function quitApplication(quit: WindowApp) {
-  requestWindow({ workspaceId: activeHomeWorkspaceId.value, quit })
+function windowAction(action: WindowAction, app = running.value?.front?.app) {
+  requestWindow({ workspaceId: activeHomeWorkspaceId.value, action, app })
 }
 async function desktopMutation(action: import('../desktop/ownership').DesktopMutation) {
   try {
@@ -627,11 +627,11 @@ async function applyHomeLayout(draft: LayoutEditorDraft) {
   return error
 }
 
-function requestOverview(app?: WindowApp) {
+function requestOverview(app?: WindowApp, step?: OverviewRequest['step']) {
   showDesktop()
   // DesktopWindows rejects requests while the leaving Launchpad keeps it inert.
-  if (launchpadPresent.value) pendingOverview = { app }
-  else overviewRequest.value = { app }
+  if (launchpadPresent.value) pendingOverview = { app, step }
+  else overviewRequest.value = { app, step }
 }
 function showDesktop() {
   notificationsOpen.value = false
@@ -675,6 +675,10 @@ async function runCommand(id: string) {
   } else if (id === 'desktop:finder') openFinder()
   else if (id === 'desktop:folder') openFolderEditor()
   else if (id === 'desktop:overview') requestOverview()
+  else if (id === 'switch') requestOverview(undefined, 0)
+  else if (id === 'expose') requestOverview(running.value?.front?.app)
+  else if (id === 'cycle' && running.value?.next) activateWindow(running.value.next.id)
+  else if (id === 'hide' || id === 'quit' || id === 'minimize' || id === 'maximize') windowAction(id)
   else if (id === 'launchpad') toggleLaunchpad()
   else if (id.startsWith('settings:')) openPanel('settings', id.slice(9))
   else if (id.startsWith('panel:')) openPanel(id.slice(6) as PanelId)
@@ -693,8 +697,23 @@ async function runCommand(id: string) {
   }
 }
 
+// Capture only delivered application shortcuts, before a grid consumes Ctrl+Down.
+function handleAppKey(event: KeyboardEvent) {
+  const view = running.value
+  if (!view?.apps.length || desktopBlocked.value || overviewOpen.value || event.defaultPrevented ||
+    isComposingKey(event) || event.altKey || !(event.metaKey || event.ctrlKey)) return
+  const target = event.target instanceof Element ? event.target : document.activeElement
+  if (target?.closest('input, textarea, select, [contenteditable], [role=textbox], [role=menu], [role=listbox], .finder-look')) return
+  if (event.metaKey && !event.ctrlKey && event.key === 'Tab') requestOverview(undefined, event.shiftKey ? -1 : 1)
+  else if (!event.shiftKey && event.key === '`' && view.next) activateWindow(view.next.id)
+  else if (!event.shiftKey && event.ctrlKey && !event.metaKey && event.key === 'ArrowDown' && view.front) requestOverview(view.front.app)
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (event.defaultPrevented || isComposingKey(event) || confirmPresent.value || recoveryPending.value) return
+  if (event.defaultPrevented || isComposingKey(event) || overviewOpen.value || confirmPresent.value || recoveryPending.value) return
   if (event.key === 'Escape') {
     if (notificationsOpen.value) closeNotifications()
     else if (layoutEditorOpen.value) layoutEditorOpen.value = false
@@ -808,6 +827,7 @@ onMounted(() => {
   if (window.indexedDB) historyTimer = setTimeout(() => { void import('../data/backupHistory').then(module => {
     if (!historyDisposed) return module.captureDailyHistory(() => historyDisposed ? undefined : createBackup())
   }).catch(() => undefined) }, 2000)
+  window.addEventListener('keydown', handleAppKey, true)
   window.addEventListener('keydown', handleKeydown)
   document.addEventListener('pointerdown',dismissSearchOutside,true)
   window.addEventListener('resize', updateViewport)
@@ -831,6 +851,7 @@ onBeforeUnmount(() => {
   if (historyTimer !== undefined) clearTimeout(historyTimer)
   applyCustomTheme(document.documentElement)
   delete document.documentElement.dataset.themePalette
+  window.removeEventListener('keydown', handleAppKey, true)
   window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('pointerdown',dismissSearchOutside,true)
   window.removeEventListener('resize', updateViewport)
@@ -931,7 +952,7 @@ onBeforeUnmount(() => {
     <HomeDock v-if="!minimalMode" :blocked="overlayOpen || overviewOpen" :items="homeDockItems" :launcher-by-id="launcherById" :view="running" :launched="launched" :pinned="preferences.dockItemIds" :launchpad="launchpadOpen"
       :magnification-enabled="!compact && preferences.dockMagnification" :icon-size="preferences.dockFollowLauncherSize ? launchpadPreferences.iconSize : preferences.dockIconSize"
       :icon-gap="preferences.dockIconGap" :dark-theme="effectiveTheme === 'dark'" :auto-hide="preferences.dockAutoHide"
-      :folder-items="dockFolderItems" :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" @overview="requestOverview" @quit="quitApplication" />
+      :folder-items="dockFolderItems" :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" @overview="requestOverview" @hide="windowAction('hide', $event)" @show="windowAction('show', $event)" @quit="windowAction('quit', $event)" />
     <Teleport :to="alertColumn" :disabled="!alertColumn">
       <DesktopRecovery :operation-error="finderOperationError" :mutate="desktopMutation" @dismiss-error="finderOperationError=''"
         @pending="setRecoveryPending" @error="storageError=$event" @backup="downloadBackup" />

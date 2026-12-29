@@ -6,7 +6,7 @@ import { trapOverlayTab, isComposingKey } from '../composables/overlayFocus'
 import { navigateMenu } from '../components/menuNavigation'
 import { launcherIcons } from '../components/launcherIcons'
 import { defaultHomeWorkspaceId, maxHomeWorkspaceNameLength, maxHomeWorkspaces, type HomeWorkspace } from '../data/homeWorkspaces'
-import type { WindowView } from '../desktop/windowManager'
+import type { OverviewRequest, WindowView } from '../desktop/windowManager'
 import { appName } from '../plugins/routes'
 import type { LauncherItem } from '../types'
 
@@ -23,6 +23,7 @@ const props = defineProps<{
   activeId: string
   windows: WindowView['windows']
   filteredApp?: boolean
+  step?: OverviewRequest['step']
   items?: LauncherItem[]
   previews?: Record<string, MissionControlPreview[]>
   wallpaper?: string
@@ -59,7 +60,18 @@ const wallpaperStyle = computed(() => {
 })
 
 function focusActive() {
-  const target = root.value?.querySelector<HTMLElement>('.is-active .mission-space-card') ?? root.value?.querySelector<HTMLElement>('[data-mission-close]')
+  // Saving a new Space can close the overview before cancelEdit's next tick.
+  const el = root.value
+  if (!el) return
+  if (props.step !== undefined) {
+    const apps = el.querySelectorAll('button')
+    const start = props.step === -1 ? apps.length - 1 : 0
+    const index = apps.length > 1 && props.windows[start]?.current ? start + props.step : start
+    apps[index]?.focus()
+    return
+  }
+  const active = props.filteredApp ? '.mission-window-card.is-active' : '.is-active .mission-space-card'
+  const target = el.querySelector<HTMLElement>(active) ?? el.querySelector<HTMLElement>(props.filteredApp ? '.mission-window-card' : '[data-mission-close]')
   target?.focus()
 }
 function edit(space?: HomeWorkspace) {
@@ -118,14 +130,23 @@ function openMenu(event: MouseEvent | KeyboardEvent, id: string | number) {
   contextY.value = 'clientY' in event && event.clientY || bounds.bottom
 }
 function cardKeydown(event: KeyboardEvent, id: string | number) {
-  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+  if (isComposingKey(event) || event.defaultPrevented) return
+  const switching = props.step !== undefined
+  if (!switching && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     openMenu(event, id)
     return
   }
-  if (typeof id !== 'string' || event.ctrlKey || event.metaKey || event.altKey) return
-  const cards = [...root.value!.querySelectorAll<HTMLElement>('.mission-space-card')]
+  if (typeof id === 'number' && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault()
+    emit('activate', id)
+    return
+  }
+  const tab = switching && event.key === 'Tab'
+  if (!tab && (event.ctrlKey || event.metaKey || event.altKey)) return
+  const selector = switching ? 'button' : typeof id === 'string' ? '.mission-space-card' : '.mission-window-card'
+  const cards = [...root.value!.querySelectorAll<HTMLElement>(selector)]
   const index = cards.indexOf(event.currentTarget as HTMLElement)
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1
+  const next = tab ? index + (event.shiftKey ? -1 : 1) : event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1
     : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? index - 1
     : ['ArrowRight', 'ArrowDown'].includes(event.key) ? index + 1 : undefined
   if (next === undefined) return
@@ -191,7 +212,7 @@ function onKeydown(event: KeyboardEvent) {
     if (menuOpen) dismissMenu()
     else if (editingId.value !== null) cancelEdit()
     else emit('close')
-  } else if (!event.altKey && (event.key === 'F3' || (event.ctrlKey && event.key === 'ArrowUp'))
+  } else if (!event.altKey && (event.key === 'F3' || (event.ctrlKey && (event.key === 'ArrowUp' || props.filteredApp && event.key === 'ArrowDown')))
     && !(event.target instanceof HTMLInputElement)) {
     event.preventDefault()
     if (!event.repeat) emit('close')
@@ -209,7 +230,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 </script>
 
 <template>
-  <section ref="root" class="mission-control" :style="wallpaperStyle" role="dialog" aria-modal="true" aria-label="Mission Control" @keydown.stop="onKeydown">
+  <section ref="root" class="mission-control" :style="wallpaperStyle" role="dialog" aria-modal="true"
+    :aria-label="step === undefined ? 'Mission Control' : '应用切换器'" @keydown.stop="onKeydown" @click.self="step !== undefined && emit('close')">
+    <div v-if="step !== undefined" class="app-switcher">
+      <button v-for="w in windows" :key="w.app" :aria-current="w.current || undefined" @click="emit('activate', w.id)"
+        @keydown="cardKeydown($event, w.id)" @keyup="step && $event.key === 'Meta' && !isComposingKey($event) && emit('activate', w.id)">
+        <span class="builtin" :data-action="w.app" aria-hidden="true"><component :is="launcherIcons[w.app] ?? Folder" /></span>
+        <strong>{{ appName(w.panelId) }}</strong>
+        <small>{{ w.hidden ? '已隐藏' : w.minimized ? '已最小化' : w.space }}</small>
+      </button>
+    </div>
+    <template v-else>
     <header class="mission-header">
       <span class="visually-hidden">{{ activeWorkspace?.name ?? '主页' }} · {{ windows.length }} 个窗口</span>
       <strong v-if="filteredApp">{{ appName(windows[0]?.panelId) }} 的窗口</strong>
@@ -259,14 +290,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
     <section class="mission-windows" aria-labelledby="mission-windows-title">
       <h2 id="mission-windows-title" class="visually-hidden">窗口</h2>
       <div v-if="windows.length" class="mission-window-grid">
-        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" @keydown.space.self.prevent="emit('activate', window.id)" :class="{ 'is-active': window.current, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.enter.self.prevent="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
+        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" :class="{ 'is-active': window.current, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
           <span class="mission-window-preview" aria-hidden="true">
             <span class="mission-window-titlebar"><i /><i /><i /></span>
             <span class="mission-window-body" :data-preview="window.app">
               <component :is="launcherIcons[window.app] ?? Folder" :size="34" :stroke-width="1.5" />
             </span>
           </span>
-          <span class="mission-window-caption"><strong>{{ window.title }}</strong><small>{{ window.space }} · {{ window.minimized ? '已最小化' : window.current ? '当前窗口' : '打开中' }}</small></span>
+          <span class="mission-window-caption"><strong>{{ window.title }}</strong><small>{{ window.space }} · {{ window.hidden ? '已隐藏' : window.current ? '当前窗口' : window.minimized ? '' : '打开中' }}{{ window.minimized ? ' 已最小化' : '' }}</small></span>
           <button v-if="compact && workspaces.length > 1" type="button" class="mission-window-more" aria-haspopup="menu"
             :aria-label="`移动窗口 ${window.title}`" :aria-expanded="contextWindow === window.id" @click.stop="openMenu($event, window.id)">•••</button>
           <div v-if="contextWindow === window.id" class="mission-context-menu mission-window-menu" role="menu" :aria-label="`移动窗口 ${window.title}`" @keydown="navigateMenu" :style="{ left: contextX + 'px', top: contextY + 'px' }" @pointerdown.stop @click.stop>
@@ -279,6 +310,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
     </section>
     <p v-if="!compact" class="mission-hint"><span v-if="windows.length">将窗口拖到上方的工作区 · </span>按 Esc 退出 Mission Control</p>
     <div class="visually-hidden" aria-live="polite">{{ announcement }}</div>
+    </template>
   </section>
 </template>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { availablePanelIds } from '../plugins/ids'
-import { activeWindow, activateWindow, closeWindow, minimizeApplication, quitApplication, windowView, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
+import { activeWindow, activateWindow, closeWindow, hideApplication, showApplication, minimizeApplication, quitApplication, windowView, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
 describe('desktop window manager', () => {
   it('opens independent locations and reactivates without duplicating windows', () => {
     let s = openWindow(emptyWindows(), { workspaceId: 'default' })
@@ -26,6 +26,20 @@ describe('desktop window manager', () => {
     for (let i = 0; i < maxWindows + 2; i++) s = openWindow(s, { workspaceId: String(i) })
     expect(s.windows).toHaveLength(maxWindows)
     expect(s.nextId).toBe(maxWindows + 1)
+  })
+
+  it('counts hidden windows at capacity but still reactivates an existing Finder', () => {
+    let state = emptyWindows()
+    for (let i = 0; i < maxWindows; i++) state = openWindow(state, { workspaceId: String(i) })
+    state = hideApplication(updateWindow(state, 1, { minimized: true }), 'finder')
+    expect(openWindow(state, { workspaceId: 'new' })).toBe(state)
+    expect(openWindow(state, { workspaceId: '0', panelId: 'notes' })).toBe(state)
+    expect(activeWindow(state)).toBeUndefined()
+    const restored = openWindow(state, { workspaceId: '1' })
+    expect(activeWindow(restored)).toBe(2)
+    expect(restored.windows).toHaveLength(maxWindows)
+    expect(restored.nextId).toBe(state.nextId)
+    expect(restored.windows[0]).toMatchObject({ id: 1, minimized: true })
   })
 })
 
@@ -59,6 +73,63 @@ it.each(availablePanelIds)('restores and closes the same %s instance across Spac
 
 describe('shared application view', () => {
   const spaces = [{ id: 'a', name: '主页', itemIds: [] }, { id: 'b', name: '工作', itemIds: [] }]
+
+  it('orders unique running apps by activation across Spaces and reuses hidden singletons', () => {
+    let state = openWindow(emptyWindows(), { workspaceId: 'a' })
+    state = openWindow(state, { workspaceId: 'b', panelId: 'notes' })
+    state = openWindow(state, { workspaceId: 'a', panelId: 'settings' })
+    state = openWindow(state, { workspaceId: 'b' })
+    const apps = () => windowView(state, 'a', spaces).apps.map(w => [w.app, w.id, w.spaceId])
+    expect(apps()).toEqual([['finder', 4, 'b'], ['settings', 3, 'a'], ['notes', 2, 'b']])
+    state = hideApplication(state, 'notes')
+    state = openWindow(state, { workspaceId: 'a', panelId: 'notes' })
+    expect(state.windows).toHaveLength(4)
+    expect(state.hidden).toEqual([])
+    expect(apps()).toEqual([['notes', 2, 'b'], ['finder', 4, 'b'], ['settings', 3, 'a']])
+    state = activateWindow(state, 1)
+    expect(apps()[0]).toEqual(['finder', 1, 'a'])
+  })
+
+  it('rotates all visible local Finders before falling back to another Space', () => {
+    let state = openWindow(emptyWindows(), { workspaceId: 'b' })
+    for (const folderId of ['one', 'two', 'three']) state = openWindow(state, { workspaceId: 'a', folderId })
+    const next = () => windowView(state, 'a', spaces).next?.id
+    for (const id of [2, 3, 4, 2]) {
+      expect(next()).toBe(id)
+      state = activateWindow(state, id)
+    }
+    for (const id of [3, 4]) state = updateWindow(state, id, { minimized: true })
+    expect(next()).toBe(1)
+    state = updateWindow(state, 1, { minimized: true })
+    expect(next()).toBeUndefined()
+  })
+
+  it('hides the whole app without touching minimization, browsing, z-order or capacity', () => {
+    let state = openWindow(emptyWindows(), { workspaceId: 'a', panelId: 'notes' })
+    state = openWindow(state, { workspaceId: 'a' })
+    state = updateWindow(state, 2, { maximized: true, browseWorkspaceId: 'b' })
+    state = openWindow(state, { workspaceId: 'b' })
+    state = updateWindow(state, 3, { minimized: true })
+    const hidden = hideApplication(state, 'finder')
+    expect(hidden.windows).toBe(state.windows)
+    expect(hideApplication(hidden, 'finder')).toBe(hidden)
+    expect(activeWindow(hidden, 'a')).toBe(1)
+    expect(activeWindow(hidden, 'b')).toBeUndefined()
+    const view = windowView(hidden, 'a', spaces)
+    expect(view.forApp('finder').every(w => w.hidden && !w.current)).toBe(true)
+    expect(view.apps[0]).toMatchObject({ id: 2, app: 'finder', hidden: true })
+    const restored = activateWindow(hidden, view.apps[0]!.id)
+    expect(restored.hidden).toEqual([])
+    expect(restored.windows.at(-1)).toEqual(state.windows[1])
+    expect(restored.windows.find(w => w.id === 3)?.minimized).toBe(true)
+    expect(quitApplication(hidden, 'finder').hidden).toEqual([])
+    expect(openWindow(hidden, { workspaceId: 'a', folderId: 'new' }).hidden).toEqual([])
+    expect(closeWindow(closeWindow(hidden, 2), 3).hidden).toEqual([])
+    const minimized = minimizeApplication(hidden, 'finder')
+    expect(showApplication(minimized, 'finder')).toEqual(minimizeApplication(state, 'finder'))
+    expect(windowView(minimized, 'a', spaces).apps[0]).toMatchObject({ id: 3, minimized: true, hidden: true })
+    expect(activateWindow(minimized, 3).windows.map(w => w.minimized)).toEqual([false, true, false])
+  })
 
   it('minimizes only one application across Spaces without reordering or losing window state', () => {
     let state = openWindow(emptyWindows(), { workspaceId: 'a' })

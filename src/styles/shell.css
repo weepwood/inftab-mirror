@@ -198,6 +198,17 @@
   opacity: .85;
 }
 .window-menu-item[aria-current]::before { content: "✓"; }
+.desktop-dropdown .app-info {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: var(--mac-radius-menu-item);
+  background: var(--mac-selection-soft);
+  overflow-wrap: anywhere;
+}
+.app-info strong { font-size: var(--mac-size-body); color: var(--mac-ink); }
+.desktop-dropdown button[aria-expanded],
 button:not(.window-menu-item) + .window-menu-item,
 .window-menu-item + button:not(.window-menu-item) { border-top: 1px solid var(--mac-separator); }
 .mac-shell .desktop-menu-group { border-color: var(--mac-separator); }
@@ -750,6 +761,7 @@ button:not(.window-menu-item) + .window-menu-item,
 .mac-shell .dock-running-dot { background: var(--dock-dot); transform: translateX(calc(-50% + var(--dock-shift-x,0px))); bottom: -6px; }
 .mac-shell .dock-running-dot[data-state=current] { width: 8px; border-radius: 4px; }
 .mac-shell .dock-running-dot[data-state=minimized] { background: transparent; border: 1px solid var(--dock-dot); }
+.mac-shell .dock-running-dot[data-state=hidden] { width: 8px; height: 2px; bottom: -5px; }
 .dock-remove-hint {
   position: absolute;
   z-index: 3;
@@ -1100,7 +1112,7 @@ button:not(.window-menu-item) + .window-menu-item,
 @supports not (width: calc(100% * (1px / 1px))) {
   .launchpad .shortcut-icon.builtin { border-radius: var(--shortcut-radius); }
 }
-.mac-shell [data-system="desktop:finder"] { --app-art: url('../shell/finder.svg'); }
+.mac-shell :is([data-system="desktop:finder"], [data-action="finder"]) { --app-art: url('../shell/finder.svg'); }
 .mac-shell [data-system="launchpad"] { --app-art: url('../shell/launchpad.svg'); }
 .mac-shell [data-system] .home-dock-icon {
   background: var(--mac-icon-light), var(--app-art) center/cover no-repeat;
@@ -1118,7 +1130,7 @@ button:not(.window-menu-item) + .window-menu-item,
   .mac-shell [data-action="calculator"] { --app-art: url('../shell/icons/calculator.svg'); }
   .mac-shell [data-action="calendar"] { --app-art: url('../shell/icons/calendar.svg'); }
   .mac-shell [data-action="focus-timer"], .notification-focus { --app-art: url('../shell/icons/timer.svg'); }
-  .builtin:is([data-action="weather"],[data-action="todos"],[data-action="calculator"],[data-action="calendar"],[data-action="focus-timer"],[data-action="notes"]) > svg { visibility: hidden; }
+  .builtin:is([data-action="finder"],[data-action="weather"],[data-action="todos"],[data-action="calculator"],[data-action="calendar"],[data-action="focus-timer"],[data-action="notes"]) > svg { visibility: hidden; }
   .mac-shell [data-action="bookmarks"] { --app-art: linear-gradient(165deg,#67ccff,#007efa 65%,#0051d2); }
   .mac-shell [data-action="countdowns"] { --app-art: linear-gradient(145deg,#ffbd6b,#fb5765 55%,#d92453); }
   .mac-shell [data-action="habits"] { --app-art: linear-gradient(170deg,#6be68b,#10ac60); }

@@ -99,6 +99,41 @@ test('loads the ToolWindow plugin registry only after a tool is opened', async (
   expect(registryRequests).toHaveLength(1)
 })
 
+test('the switcher and App Exposé reuse the Finder chunk and keep settings lazy', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', request => {
+    const group = /\/assets\/(window-manager|tool-window|settings-tools|local-tools|launchpad|spotlight)-[^/]+\.js$/
+      .exec(new URL(request.url()).pathname)?.[1]
+    if (group) requests.push(group)
+  })
+  const menu = page.locator('[data-menu="窗口"]')
+  await menu.click()
+  await expect(page.getByRole('menu', { name: '窗口菜单' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /切换应用/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  expect(requests).toEqual([])
+
+  await page.getByRole('button', { name: 'Finder', exact: true }).click()
+  const search = page.locator('.finder.active').getByLabel('搜索 Finder')
+  await search.fill('留在当前窗口')
+  await menuAction(page, 'Inftab', '隐藏 Finder')
+  await expect(page.locator('.finder')).toBeHidden()
+  await menuAction(page, '窗口', '切换应用')
+  const switcher = page.getByRole('dialog', { name: '应用切换器' })
+  await expect(switcher.getByRole('button', { name: /Finder.*已隐藏/ })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(search).toHaveValue('留在当前窗口')
+  await menuAction(page, '窗口', '显示 Finder 的全部窗口')
+  await expect(page.locator('.mission-window-card.is-active')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(requests).toEqual(['window-manager'])
+
+  await menuAction(page, 'Inftab', 'Finder 快捷键')
+  await expect(page.locator('[data-group=keyboard]')).toContainText('App Exposé')
+  expect(requests.sort()).toEqual(['settings-tools', 'tool-window', 'window-manager'])
+})
+
 test('daily backups leave settings and recovery lazy until the user opens settings', async ({ page }) => {
   const requests: string[] = []
   page.on('request', (request) => {

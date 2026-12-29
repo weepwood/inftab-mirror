@@ -12,6 +12,7 @@ const emit = defineEmits<{ run: [id: string]; activate: [id: number]; update: [p
 const application = computed(() => props.launchpad ? 'Launchpad' : props.view?.name)
 const root = ref<HTMLElement>()
 const active = ref('')
+const about = ref(false)
 const compact = useCompactShell()
 const mod = primaryModifier()
 const menus = {
@@ -20,9 +21,24 @@ const menus = {
   显示: [['launchpad', 'Launchpad', 'F4'], ['find', '查找快捷入口', mod + 'F'], ['spotlight', 'Spotlight', mod + 'K'], ['web', '网页搜索'], ['home', '回到首页']],
   窗口: [['desktop:overview', 'Mission Control', 'F3'], ['desktop:finder', 'Finder']],
 }
-const groups = computed<Record<string, string[][]>>(() => compact.value
-  ? { Inftab: menus.Inftab, 更多: [...menus.文件, ...menus.显示, menus.窗口[0]!] }
-  : menus)
+const groups = computed((): Record<string, string[][]> => {
+  const view = props.view
+  const name = !props.launchpad && view?.name
+  const Inftab = [...menus.Inftab]
+  const 窗口 = compact.value ? [...menus.文件, ...menus.显示, menus.窗口[0]!] : [...menus.窗口]
+  if (view?.apps.length) 窗口.push(['switch', '切换应用…', mod === '⌘' ? '⌘Tab' : ''])
+  if (name) {
+    Inftab.push(['about', '关于 ' + name])
+    if (view.front?.app === 'finder') Inftab.push(['settings:keyboard', 'Finder 快捷键…'])
+    else if (view.front?.app !== 'settings') Inftab.push(['settings:components', name + ' 显示设置…'])
+    Inftab.push(['hide', '隐藏 ' + name], ['quit', '退出 ' + name])
+    窗口.push(['expose', '显示 ' + name + ' 的全部窗口', mod === '⌘' ? '⌃↓' : 'Ctrl+↓'])
+    if (view.next) 窗口.push(['cycle', '切换同应用窗口', mod + '`'])
+    窗口.push(['minimize', '最小化窗口'])
+    if (!compact.value) 窗口.push(['maximize', view.front?.maximized ? '还原窗口' : '最大化窗口'])
+  }
+  return compact.value ? { Inftab, 更多: 窗口 } : { ...menus, Inftab, 窗口 }
+})
 const labels = computed(() => Object.keys(groups.value))
 const switches = computed(() => ({
   dockMagnification: ['Dock 放大', compact.value ? 'dock-status' : undefined],
@@ -36,6 +52,7 @@ function close(restore = false) {
   if (restore) root.value?.querySelector<HTMLButtonElement>('[data-menu="' + previous + '"]')?.focus()
 }
 function open(label: string, last = false) {
+  about.value = false
   active.value = label
   void nextTick(() => {
     const items = root.value?.querySelectorAll<HTMLButtonElement>('[role=menuitem]')
@@ -61,6 +78,10 @@ function outside(event: PointerEvent | FocusEvent) {
   if (!(event.target as Element)?.closest('.menu-anchor')) close()
 }
 function run(id: string) {
+  if (id === 'about') {
+    about.value = !about.value
+    return
+  }
   close(true)
   emit('run', id)
 }
@@ -86,11 +107,17 @@ onBeforeUnmount(() => {
           <template v-else>{{ label }}</template>
         </button>
         <div v-if="active === label" class="desktop-dropdown" role="menu" :aria-label="label + '菜单'" @keydown="navigateMenu">
-          <button v-for="[id, title, key] in items" :key="id" role="menuitem" @click="run(id!)">
+          <button v-for="[id, title, key] in items" :key="id" role="menuitem" :aria-expanded="id === 'about' ? about : undefined" @click="run(id!)">
             {{ id === 'launchpad' && launchpad ? '显示桌面' : title }}<kbd v-if="key">{{ key }}</kbd>
           </button>
           <WindowMenu v-if="label === '窗口' || label === '更多'" :windows="view?.windows" @activate="close(true); emit('activate', $event)" />
-          <small v-if="label === 'Inftab'">渝ICP备15002199号-1</small>
+          <small v-if="label === 'Inftab'">
+            <span v-if="about && view?.front" class="app-info" role="status">
+              <strong>{{ application }} · Inftab</strong>
+              {{ view.forApp(view.front.app).length }} 个窗口 · {{ view.front.space }}
+            </span>
+            渝ICP备15002199号-1
+          </small>
         </div>
       </div>
     </nav>
