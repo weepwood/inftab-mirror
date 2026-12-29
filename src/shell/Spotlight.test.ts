@@ -245,3 +245,81 @@ it('prioritizes an exact folder or workspace above links that only match their l
   await input.trigger('keydown', { key: 'Enter' })
   expect(wrapper.emitted('run')).toEqual([['record:workspace:work']])
 })
+
+it('shows only the selected body hit as text, then drops it on changing selection, clearing or switching scopes', async () => {
+  const input = start()
+  const notes = ['A', 'B'].map(id => ({
+    id, title: '计划 ' + id, updatedAt: 0,
+    body: '首段隐私' + '前'.repeat(100) + 'Launch 中文 <img> ' + id + '后'.repeat(100) + '尾段隐私',
+  }))
+  await wrapper.setProps({ notes })
+  await input.setValue('计划 ＬＡＵＮＣＨ 中文')
+  const selected = () => wrapper.get('[aria-selected=true]')
+  expect(wrapper.get('.spotlight-preview').text()).toContain('Launch 中文 <img> A')
+  expect(selected().attributes('aria-description')).toContain('Launch 中文 <img> A')
+  expect(wrapper.find('img').exists()).toBe(false)
+  expect(wrapper.html()).not.toMatch(/首段隐私|尾段隐私/)
+  expect(wrapper.text()).not.toContain('<img> B')
+  await input.trigger('keydown', { key: 'PageDown', isComposing: true })
+  expect(selected().attributes('aria-label')).toBe('计划 A')
+  await input.trigger('keydown', { key: 'PageDown' })
+  expect(wrapper.get('.spotlight-preview').text()).toContain('Launch 中文 <img> B')
+  expect(wrapper.text()).not.toContain('<img> A')
+  expect(document.activeElement).toBe(input.element)
+  await input.trigger('keydown', { key: 'PageUp' })
+  expect(selected().attributes('aria-label')).toBe('计划 A')
+  await wrapper.findAll('.spotlight-scopes button').find(button => button.text() === '待办')!.trigger('click')
+  expect(wrapper.text()).not.toContain('Launch 中文')
+  await input.setValue('　')
+  for (const button of wrapper.findAll('.spotlight-scopes button')) {
+    await button.trigger('click')
+    for (const text of ['计划 A', '计划 B', 'Launch 中文', '搜索待办']) expect(wrapper.html()).not.toContain(text)
+  }
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('limits the selected folder preview to visible members of its own workspace and refreshes task state', async () => {
+  const input = start()
+  const parent = { ...folder, shortcutIds: ['remote', 'local', 'missing'] }
+  const child = { ...folder, id: 'child', title: '收藏', parentId: folder.id, shortcutIds: [] }
+  await wrapper.setProps({
+    items: [site('local'), site('remote'), { ...parent, folder: parent }, { ...child, folder: child }],
+    folders: [parent, child],
+    workspaces: [props.workspaces[0]!, { ...props.workspaces[1]!, itemIds: ['remote', 'folder', 'child'] }],
+  })
+  await input.setValue(folder.title)
+  const preview = () => wrapper.get('.spotlight-preview').text()
+  expect(preview()).toContain('搜索工作区')
+  expect(preview()).toContain('2 项 · Docs remote · 收藏')
+  expect(preview()).not.toContain('Docs local')
+  await wrapper.setProps({ hiddenItemIds: ['remote', 'calculator'] })
+  expect(preview()).toContain('1 项 · 收藏')
+  expect(wrapper.text()).not.toContain('Docs remote')
+  await input.setValue('calculator')
+  expect(wrapper.find('[aria-selected=true]').exists()).toBe(false)
+  await input.setValue('搜索待办')
+  expect(preview()).toContain('未完成')
+  await wrapper.setProps({ todos: [{ ...props.todos[0]!, done: true }] })
+  expect(preview()).toContain('已完成')
+})
+
+it('opens a selected local link with modifiers but never pages into a web-only result', async () => {
+  const input = start()
+  await input.setValue('2*(123+456)')
+  for (const key of ['PageUp', 'PageDown', 'Enter']) await input.trigger('keydown', { key, shiftKey: true })
+  expect(input.attributes('aria-activedescendant')).toBeUndefined()
+  expect(wrapper.emitted('search')).toBeUndefined()
+  expect(wrapper.emitted('run')).toBeUndefined()
+  await input.setValue('docs')
+  await input.trigger('compositionstart')
+  for (const key of ['PageDown', 'Enter', 'Escape']) await input.trigger('keydown', { key })
+  expect(wrapper.get('[aria-selected=true]').attributes('aria-label')).toBe('Docs local')
+  expect(wrapper.emitted('close')).toBeUndefined()
+  await input.trigger('compositionend')
+  await input.trigger('keydown', { key: 'PageDown' })
+  await input.trigger('keydown', { key: 'Enter', ctrlKey: true, keyCode: 229 })
+  expect(wrapper.emitted('open')).toBeUndefined()
+  await input.trigger('keydown', { key: 'Enter', shiftKey: true })
+  expect(wrapper.emitted('open')?.[0]).toMatchObject([{ workspaceId: 'work', item: { id: 'remote' } }, { shiftKey: true }])
+  expect(wrapper.emitted('search')).toBeUndefined()
+})

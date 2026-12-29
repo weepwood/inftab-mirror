@@ -310,6 +310,79 @@ test('desktop tool windows share lifecycle without replacing Finder',async({page
  await expect(page.getByRole('dialog',{name:'Finder 入口管理'})).toBeVisible()
 })
 
+for (const themeMode of ['light', 'dark']) {
+ test('Spotlight and Launchpad keep local previews and focus across viewport boundaries ' + themeMode, async ({page}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(theme => {
+   const style = { color: '#3567aa', mark: 'D' }
+   localStorage.setItem('inftab.preferences.v1', JSON.stringify({ themeMode: theme }))
+   localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(['one', 'two'].map(id => ({
+    ...style, id, title: '资料 ' + id, url: 'https://' + id + '.example/',
+   }))))
+   localStorage.setItem('inftab.folders.v1', JSON.stringify([{ ...style, id: 'project', title: '项目资料', shortcutIds: ['two', 'one'] }]))
+   localStorage.setItem('inftab.notes.v1', JSON.stringify([{
+    id: 'preview', title: '发布计划', updatedAt: 1,
+    body: '首段隐私' + '前文'.repeat(400) + 'Release 发布清单' + '后文'.repeat(400) + '尾段隐私',
+   }]))
+   localStorage.setItem('inftab.todos.v1', JSON.stringify([{ id: 'task', title: '确认发布时间', done: false }]))
+  }, themeMode)
+  await page.goto('/')
+  await page.getByRole('button', { name: '打开 Spotlight', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Spotlight' })
+  const input = dialog.getByRole('combobox')
+  await expect(input).toBeFocused()
+  await expect(dialog).not.toContainText(/发布计划|确认发布时间|发布清单/)
+  await input.fill('发布 ＲＥＬＥＡＳＥ')
+  const preview = dialog.locator('.spotlight-preview')
+  const hit = dialog.getByRole('option', { name: '发布计划', selected: true })
+  await expect(hit).toHaveAccessibleDescription(/Release 发布清单/)
+  await expect(dialog).not.toContainText(/首段隐私|尾段隐私/)
+  const sizes = [[1440, 900], [1280, 720], [390, 844], [320, 568], [844, 390]] as const
+  for (const [width, height] of [...sizes, [899, 720], [900, 720]]) {
+   await page.setViewportSize({ width, height })
+   if (width >= 900) {
+    await expect(preview).toBeVisible()
+    await expect(preview).toContainText('Release 发布清单')
+   } else {
+    await expect(preview).toBeHidden()
+    await expect(hit.locator('small')).toBeVisible()
+    await expect(hit).toContainText('Release 发布清单')
+   }
+   await expect(input).toBeFocused()
+   await expect(dialog.locator('footer')).toBeInViewport()
+   expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+   await page.screenshot({ path: info.outputPath('spotlight-' + width + '.png'), animations: 'disabled' })
+  }
+  await input.fill('确认发布时间')
+  await expect(preview).toContainText('未完成')
+  await input.fill('')
+  await expect(dialog).not.toContainText(/发布计划|确认发布时间|发布清单/)
+  await input.fill('no-local-match-852')
+  await input.press('Enter')
+  await expect(input).toBeFocused()
+  await input.press('Escape')
+  await openLaunchpad(page)
+  const filter = page.getByRole('searchbox', { name: '搜索 Launchpad' })
+  await filter.fill('项目资料')
+  for (const [width, height] of sizes) {
+   await page.setViewportSize({ width, height })
+   await expect(page.locator('.shortcut-open[aria-current=true]')).toHaveAccessibleName('打开项目资料')
+   await page.screenshot({ path: info.outputPath('launchpad-' + width + '.png'), animations: 'disabled' })
+   await filter.press('Enter')
+   const folder = page.getByRole('dialog', { name: '项目资料', exact: true })
+   await expect(folder.locator('.folder-launcher').first()).toBeFocused()
+   await expect(folder.locator('.folder-launcher small')).toHaveText(['two.example', 'one.example'])
+   await page.keyboard.press('ArrowRight')
+   await expect(folder.locator('.folder-launcher').last()).toBeFocused()
+   await page.screenshot({ path: info.outputPath('folder-' + width + '.png'), animations: 'disabled' })
+   await page.keyboard.press('Escape')
+   await expect(filter).toBeFocused()
+   await expect(filter).toHaveValue('项目资料')
+  }
+ })
+}
+
 test('Spotlight opens local notes and workspace records',async({page})=>{
  await page.addInitScript(()=>{
   localStorage.setItem('inftab.notes.v1',JSON.stringify([{id:'spot-note',title:'Project zephyr',body:'unique content',updatedAt:1}]))
@@ -713,6 +786,7 @@ test('Spotlight opens and highlights the exact todo instead of only its panel',a
  const search=page.getByRole('combobox',{name:'Spotlight 搜索'})
  await search.fill('Unique zephyr')
  await expect(page.getByRole('option',{name:'Unique zephyr task',exact:true,selected:true})).toBeVisible()
+ await expect(page.locator('.spotlight-preview')).toContainText('已完成')
  await search.press('Enter')
  const tool=page.getByRole('dialog',{name:'待办事项',exact:true})
  // The window manager, tool frame and panel load separately on first open.

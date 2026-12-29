@@ -28,6 +28,21 @@ describe('local launcher search', () => {
     expect(findLauncherMatches(options).map(({ item }) => item.id)).toEqual(['local'])
   })
 
+  it('matches mixed title, tag and folder terms only where the entry is visible', () => {
+    const link = site('nested', 'Vue 离线手册')
+    link.shortcut!.tags = ['前端']
+    const data = { ...options, items: [link, remote], hiddenItemIds: ['remote'] }
+    const index = createLauncherSearchIndex(data)
+    const query = '阅读 ＶＵＥ 前端 离线'
+    expect(index.search(query, 'work')).toEqual([])
+    expect(index.search(query, 'work', true)).toEqual([
+      { item: link, workspaceId: 'home', workspaceName: '主页', folderTitle: '阅读资料' },
+    ])
+    expect(index.search('vue', 'work', true).map(match => match.item.id)).toEqual(['nested'])
+    expect(index.search('　', 'work', true)).toEqual([])
+    expect(createLauncherSearchIndex({ ...data, hiddenItemIds: ['nested'] }).search(query, 'work', true)).toEqual([])
+  })
+
   it('searches all workspaces on request, keeping the active workspace first on ties', () => {
     const matches = findLauncherMatches({ ...options, allWorkspaces: true })
     expect(matches.map(({ item }) => item.id)).toEqual(['local', 'remote'])

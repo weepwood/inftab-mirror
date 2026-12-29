@@ -13,6 +13,7 @@ const ShortcutContextMenu = defineAsyncComponent(() => import('./ShortcutContext
 const props = defineProps<{
   items: LauncherItem[]
   searching?: boolean
+  searchIndex?: number
   folderShortcuts?: LauncherItem[]
   dockItemIds?: string[]
   dockDrop?: DockDropHandler
@@ -259,7 +260,7 @@ onBeforeUnmount(() => {
           :style="{ left: `${slot * 100}%` }"
         >
           <article
-            v-for="item in pages[index]"
+            v-for="(item, i) in pages[index]"
             :key="item.id"
             class="shortcut-cell"
             :class="{ dragging: draggingId === item.id }"
@@ -267,7 +268,11 @@ onBeforeUnmount(() => {
             @pointerdown="onPointerDown($event, item)"
             @contextmenu="openContextMenu($event, item)"
           >
-            <button class="shortcut-open" type="button" :aria-label="'打开' + launcherLabel(item)" aria-describedby="launcher-reorder-hint" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" :aria-haspopup="item.folder ? 'dialog' : item.shortcut ? 'menu' : undefined" @click="openItem($event, item)" @auxclick.middle.prevent="openItem($event, item)" @keydown="handleShortcutKeydown($event, item)">
+            <button class="shortcut-open" type="button" :aria-label="'打开' + launcherLabel(item)"
+              :id="searchIndex === undefined ? undefined : 'lp-' + (index * pageSize + i)"
+              :aria-current="searchIndex === index * pageSize + i || undefined"
+              :tabindex="searchIndex !== undefined && searchIndex !== index * pageSize + i ? -1 : undefined"
+              aria-describedby="launcher-reorder-hint" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" :aria-haspopup="item.folder ? 'dialog' : item.shortcut ? 'menu' : undefined" @click="openItem($event, item)" @auxclick.middle.prevent="openItem($event, item)" @keydown="handleShortcutKeydown($event, item)">
               <span class="shortcut-icon" :class="{ builtin: item.action }" :data-action="item.action" :style="{ backgroundColor: item.action ? undefined : item.color }">
                 <BuiltinIcon v-if="item.action" :item="item" :size="35" />
                 <img v-else-if="hasUsableIcon(item)" class="shortcut-picture" :src="item.icon" decoding="async" alt="" draggable="false" @error="handleIconError(item)" />

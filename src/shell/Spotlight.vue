@@ -34,6 +34,7 @@ interface Result extends SpotlightResult {
 
 const root = ref<HTMLElement>()
 const input = ref<HTMLInputElement>()
+const composing = ref(false)
 const query = ref('')
 const local = ref(props.local)
 const scope = ref(0)
@@ -68,6 +69,7 @@ const results = computed<Result[]>(() => {
   for (const command of filterCommands(text)) {
     const id = command.id
     const action = id.startsWith('panel:') ? id.slice(6) : undefined
+    if (action && props.hiddenItemIds.includes(action)) continue
     const group = action || id === 'desktop:finder' || id === 'launchpad' ? '应用' : '命令'
     groups[group]!.push({ ...command, action, group })
   }
@@ -101,6 +103,19 @@ const results = computed<Result[]>(() => {
 })
 
 const current = computed(() => results.value[selected.value])
+const preview = computed(() => {
+  const match = current.value?.match
+  const folder = match?.item.folder
+  if (!folder) return current.value?.excerpt
+  const members = new Set(props.workspaces.find(w => w.id === match.workspaceId)?.itemIds)
+  const links = new Set(folder.shortcutIds)
+  const children = props.items.filter(item => members.has(item.id) && !props.hiddenItemIds.includes(item.id)
+    && (item.folder?.parentId === folder.id || item.shortcut && links.has(item.id)))
+  return [children.length + ' 项', ...children.slice(0, 3).map(item => item.title)].join(' · ')
+})
+function description(result: Result) {
+  return current.value === result && preview.value ? result.detail + ' · ' + preview.value : result.detail
+}
 
 function icon(result: Result) {
   if (result.action) return launcherIcons[result.action]
@@ -128,10 +143,8 @@ watch(results, list => {
   selected.value = list.length && list[0]?.id !== 'search' ? 0 : -1
 }, { immediate: true })
 
-function move(direction: number) {
-  const count = results.value.length
-  if (!count) return
-  selected.value = (selected.value + direction + count) % count
+function select(index: number) {
+  selected.value = index
   void nextTick(() => root.value?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' }))
 }
 
@@ -153,18 +166,23 @@ function run(result?: Result, event?: MouseEvent) {
 }
 
 function keydown(event: KeyboardEvent) {
-  if (isComposingKey(event)) { event.stopPropagation(); return }
+  if (composing.value || isComposingKey(event)) { event.stopPropagation(); return }
   if (event.key === 'Escape') {
     event.stopPropagation()
     event.preventDefault()
     emit('close')
   } else if (event.target === input.value) {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const count = results.value.length
+    if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
-      move(event.key === 'ArrowDown' ? 1 : -1)
+      select((selected.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count)
+    } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      event.preventDefault()
+      const last = count - (results.value.at(-1)?.id === 'search' ? 2 : 1)
+      if (last >= 0) select(event.key === 'PageUp' ? 0 : last)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      run(current.value)
+      run(current.value, event.ctrlKey || event.metaKey || event.shiftKey ? new MouseEvent('click', event) : undefined)
     }
   }
 }
@@ -177,6 +195,7 @@ onMounted(() => input.value?.focus())
     <header>
       <Search :size="28" aria-hidden="true" />
       <input ref="input" v-model="query" type="search" role="combobox" :aria-label="local ? '搜索快捷入口名称或网址' : 'Spotlight 搜索'"
+        @compositionstart="composing = true" @compositionend="composing = false"
         :placeholder="local ? '搜索快捷入口名称或网址' : 'Spotlight 搜索'" autocomplete="off" spellcheck="false"
         maxlength="200" aria-expanded="true" aria-controls="spotlight-results" aria-autocomplete="list"
         :aria-activedescendant="selected >= 0 ? 'result-' + selected : undefined" />
@@ -191,12 +210,12 @@ onMounted(() => input.value?.focus())
         <div id="spotlight-results" role="listbox" aria-label="搜索结果">
           <template v-for="(result, i) in results" :key="result.id">
             <div v-if="!local && results[i-1]?.group !== result.group" class="spotlight-group" aria-hidden="true">{{ result.group }}</div>
-            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="result.detail" :aria-selected="i === selected"
+            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="description(result)" :aria-selected="i === selected"
               class="spotlight-option" :class="{ 'spotlight-top': i === 0 && result.id !== 'search' }"
               @pointermove="result.id !== 'search' && $event.pointerType !== 'touch' && (selected = i)" @click="run(result, $event)"
               @auxclick.middle.prevent="result.match && run(result, $event)">
               <ResultIcon :result="result" />
-              <span>{{ result.label }}</span><small>{{ result.detail }}</small>
+              <span>{{ result.label }}</span><small>{{ description(result) }}</small>
             </div>
           </template>
         </div>
@@ -211,12 +230,13 @@ onMounted(() => input.value?.focus())
       <aside v-if="current && current.id !== 'search'" class="spotlight-preview" aria-hidden="true">
         <ResultIcon :result="current" />
         <strong>{{ current.label }}</strong>
-        <small>{{ current.match?.item.shortcut ? current.path : current.group }}</small>
-        <span v-if="current.detail !== current.group">{{ current.match?.item.shortcut?.url ?? current.detail }}</span>
+        <small>{{ current.match && !current.action ? current.path : current.group }}</small>
+        <span v-if="preview || current.detail !== current.group">{{ preview ?? current.match?.item.shortcut?.url ?? current.detail }}</span>
       </aside>
     </div>
     <footer>
       <span>{{ local ? '仅在本机查找' : 'Spotlight' }}</span>
+      <span v-if="current?.match?.item.shortcut" class="spotlight-new-tab">⇧ ↵ 新标签页</span>
       <span>↑ ↓ 选择</span><span>↵ 打开</span><span>Esc 关闭</span>
     </footer>
   </div>

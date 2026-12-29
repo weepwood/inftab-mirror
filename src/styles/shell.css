@@ -665,6 +665,20 @@ button:not(.window-menu-item) + .window-menu-item,
 .launchpad-filter input { background: none; outline: none; border: 0; padding: 0; line-height: 28px; width: 3em; color: white; color-scheme: dark; }
 .launchpad-filter input::placeholder { color: inherit; opacity: .92; }
 .launchpad-filter input:is(:focus,:not(:placeholder-shown)) { flex: 1; }
+.launchpad-filter input::-webkit-search-cancel-button { display: none; }
+.launchpad-filter button {
+  order: 1;
+  width: 28px;
+  height: 100%;
+  padding: 0;
+  margin-right: -8px;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: none;
+  font-size: 18px;
+}
+.launchpad-filter button:is(:hover,:focus-visible) { background: #ffffff33; }
 .launchpad-pages {
   display: flex;
   flex-direction: column;
@@ -687,6 +701,45 @@ button:not(.window-menu-item) + .window-menu-item,
 .launchpad .shortcut-name { font: 500 var(--mac-size-label)/17px var(--mac-font); text-shadow: var(--label-shadow); }
 .launchpad .shortcut-cell { width: min(100%,calc(var(--shortcut-size) + 28px)); }
 .launchpad .shortcut-open { cursor: default; }
+.launchpad .shortcut-open[aria-current] .shortcut-icon {
+  outline: 3px solid white;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 7px var(--mac-focus), 0 5px 18px #0006;
+}
+.launchpad .shortcut-open[aria-current] .shortcut-name {
+  background: var(--mac-selection);
+  color: var(--mac-selection-ink);
+  border-radius: 5px;
+  text-shadow: none;
+}
+.launchpad .shortcut-open:focus-visible[aria-current] .shortcut-icon { outline-style: double; }
+.folder-view-mode .folder-dialog-heading { min-width: 0; padding-inline: 38px; overflow-wrap: anywhere; }
+.folder-view-mode .folder-launcher-grid {
+  max-height: 46dvh;
+  overscroll-behavior: contain;
+  padding-inline: 6px;
+  border-block: 1px solid var(--mac-separator);
+}
+.folder-view-mode .folder-launcher:is(:hover,:focus-visible) { background: var(--mac-selection-soft); }
+.folder-view-mode .folder-launcher:focus-visible { outline: 2px solid var(--mac-focus); }
+.folder-launcher small {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mac-muted);
+  font-size: var(--mac-size-caption);
+  margin-top: -5px;
+}
+@media (max-width: 480px) {
+  .mac-shell .folder-dialog.folder-view-mode { padding: 14px; }
+  .folder-view-mode .folder-launcher-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .folder-view-mode footer { flex-wrap: wrap; }
+  .spotlight-new-tab { display: none; }
+}
+@media (forced-colors: active) {
+  .launchpad .shortcut-open[aria-current] .shortcut-icon { outline-color: Highlight; }
+}
 .launchpad .shortcut-icon {
   border-radius: var(--shortcut-radius);
   box-shadow: 0 4px 10px #0003, 0 1px 3px #0002, inset 0 1px 1px #ffffff61;
@@ -1178,6 +1231,32 @@ button:not(.window-menu-item) + .window-menu-item,
   backdrop-filter: var(--mac-spotlight-filter, none);
 }
 .spotlight::backdrop { background: #08111c1c; }
+.spotlight-preview:has([data-system^="record:note:"]) > span:last-child {
+  text-align: start;
+  border-inline-start: 3px solid var(--mac-focus);
+  padding-inline-start: 10px;
+}
+.spotlight-preview:has([data-system^="record:todo:"]) > span:last-child {
+  padding: 3px 10px;
+  border-radius: 14px;
+  color: var(--mac-accent-ink);
+  background: var(--mac-selection-soft);
+}
+@media (max-width: 899px), (max-height: 499px) {
+  .spotlight .spotlight-option[aria-selected=true]:has([data-system^="record:note:"],.mac-folder-icon) {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .spotlight .spotlight-option[aria-selected=true]:has([data-system^="record:note:"],.mac-folder-icon) small {
+    grid-column: 2;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+}
 @media (min-width: 900px) and (min-height: 500px) {
   .spotlight { width: min(840px, calc(100% - 48px - 2 * var(--safe-x))); }
 }

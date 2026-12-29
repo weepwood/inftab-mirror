@@ -77,8 +77,20 @@ function handleDialogKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
-    emit('close')
+    if (editing.value) cancelEditing()
+    else emit('close')
     return
+  }
+  const target = event.target
+  if (target instanceof HTMLElement && target.matches('.folder-launcher') && event.key.startsWith('Arrow')) {
+    const grid = target.parentElement!
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key]
+    if (step) {
+      event.preventDefault()
+      const buttons = [...grid.querySelectorAll<HTMLElement>('.folder-launcher')]
+      buttons[buttons.indexOf(target) + step]?.focus()
+    }
   }
   trapOverlayTab(event, dialog.value)
 }
@@ -138,12 +150,13 @@ function save() {
           <button class="button-secondary" type="button" @click="emit('openAllShortcuts', folderShortcutItems)">打开全部</button>
         </div>
         <div class="folder-launcher-grid">
-          <button v-for="shortcut in folderShortcutItems" :key="shortcut.id" type="button" class="folder-launcher" @click="emit('openShortcut', shortcut, $event)" @auxclick.middle.prevent="emit('openShortcut', shortcut, $event)">
+          <button v-for="shortcut in folderShortcutItems" :key="shortcut.id" type="button" class="folder-launcher" :title="shortcut.url" @click="emit('openShortcut', shortcut, $event)" @auxclick.middle.prevent="emit('openShortcut', shortcut, $event)">
             <span class="folder-launcher-icon" :style="{ backgroundColor: shortcut.color }" aria-hidden="true">
               <img v-if="shortcutIconSource(shortcut)" :src="shortcutIconSource(shortcut)" decoding="async" alt="" />
               <span v-else>{{ shortcut.mark }}</span>
             </span>
             <span class="folder-launcher-title">{{ shortcut.title }}</span>
+            <small aria-hidden="true">{{ shortcut.url.split('/')[2] }}</small>
           </button>
           <p v-if="!folderShortcutItems.length" class="folder-empty">这个文件夹还没有快捷入口。</p>
         </div>
@@ -151,7 +164,7 @@ function save() {
           <button class="button-secondary danger-action" type="button" @click="folder && emit('remove', folder.id)"><Trash2 :size="15" /> 删除文件夹</button>
           <span class="folder-footer-spacer"></span>
           <button class="button-secondary" type="button" @click="editing = true"><Pencil :size="15" /> 编辑</button>
-          <button class="button-primary" type="button" @click="emit('close')">完成</button>
+          <button class="button-primary" type="button" @click="emit('close')">返回</button>
         </footer>
       </template>
     </section>
