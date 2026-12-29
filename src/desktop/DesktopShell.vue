@@ -359,8 +359,20 @@ function outside(event:PointerEvent){
   if(marquee.value&&event.pointerId!==marqueePointer)boxEnd()
 }
 function blur(){cancelDrag();boxEnd();closeMenu()}
+function finishArrange(){blur();touchArrange.value=false}
+// A tap after a drag can end without a synthesized click. Touchend still
+// targets the original button even when the finger has moved off it.
+function finishTouch(event:TouchEvent){
+  if(event.touches.length || event.changedTouches.length!==1)return
+  const point=event.changedTouches[0]!
+  const button=event.currentTarget as HTMLButtonElement
+  if(!button.contains(document.elementFromPoint(point.clientX,point.clientY)))return
+  // Only suppress the compatibility click when removing the button under the finger.
+  if(event.cancelable)event.preventDefault()
+  finishArrange()
+}
 function ancestorScroll(e:Event){if(e.target instanceof Element&&surface.value&&e.target.contains(surface.value))blur()}
-watch([compact,()=>props.blocked],()=>{blur();touchArrange.value=false})
+watch([compact,()=>props.blocked],finishArrange)
 onMounted(()=>{
  window.addEventListener('blur',blur)
  window.addEventListener('keydown',cancelKey,true)
@@ -383,7 +395,7 @@ watch(visibleIds, (ids, previous) => {
 <template>
   <section class="desktop-shell" :class="{'is-moving':moving,'hide-names':showNames===false,'touch-arrange':touchArrange}" aria-label="自由桌面">
     <span class="visually-hidden" role="status">{{ announcement }}</span>
-    <button v-if="touchArrange" type="button" class="finish-arrange" @click="blur();touchArrange=false">完成排布</button>
+    <button v-if="touchArrange" type="button" class="finish-arrange" @touchend="finishTouch" @click="finishArrange">完成排布</button>
     <div ref="surface" tabindex="-1" class="desktop-surface" @click.self="selected=[];closeMenu()" @scroll.passive="cancelDrag();boxEnd();closeMenu()" @mousedown="!press && (pendingPointerContext=false)" @contextmenu.self.prevent="context($event)">
       <div class="desktop-canvas" @dblclick.self="emit('run','launchpad')" @pointerdown="boxStart" @pointermove="boxMove" @pointerup="boxEnd" @pointercancel="boxEnd" @lostpointercapture="boxEnd" @contextmenu.self.prevent="context($event)" :style="{height: renderedHeight+'px'}">
         <button v-if="!visibleItems.length" type="button" class="launcher-empty" tabindex="-1" @click="emit('finder')">桌面为空，打开 Finder</button>

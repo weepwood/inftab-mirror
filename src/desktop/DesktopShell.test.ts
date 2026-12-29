@@ -382,6 +382,50 @@ it('uses the release half of the Dock target without saving free desktop coordin
   }
 })
 
+it('finishes touch arrangement on release inside the button even without a synthesized click', async () => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const enter = async () => {
+    await icon.trigger('keydown', {key:'ContextMenu'})
+    await shell.findAll('.desktop-menu button').find(b => b.text() === '触屏排布')!.trigger('click')
+    return shell.get<HTMLButtonElement>('.finish-arrange')
+  }
+  const finish = await enter()
+  const release = async (target: Element, touches: object[] = [], changedTouches = [{clientX:20,clientY:20}]) => {
+    Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>target})
+    try {
+      const event = Object.assign(new Event('touchend', {bubbles:true, cancelable:true}), {
+        touches, changedTouches,
+      })
+      shell.get('.finish-arrange').element.dispatchEvent(event)
+      await nextTick()
+      return event.defaultPrevented
+    } finally {
+      Reflect.deleteProperty(document,'elementFromPoint')
+    }
+  }
+  finish.element.focus()
+  expect(await release(icon.element)).toBe(false)
+  expect(document.activeElement).toBe(finish.element)
+  expect(await release(finish.element, [], [{clientX:20,clientY:20},{clientX:24,clientY:20}])).toBe(false)
+  expect(await release(finish.element, [{}])).toBe(false)
+  expect(shell.classes()).toContain('touch-arrange')
+  await finish.trigger('click')
+  expect(shell.classes()).not.toContain('touch-arrange')
+  const button = await enter()
+  const label = document.createElement('span')
+  button.element.appendChild(label)
+  const prevented = await release(label)
+  expect(shell.classes()).not.toContain('touch-arrange')
+  expect(prevented).toBe(true)
+  expect(shell.find('.finish-arrange').exists()).toBe(false)
+  expect(shell.emitted('open')).toBeUndefined()
+  icon.element.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1}))
+  expect(shell.emitted('open')).toHaveLength(1)
+  expect(await release((await enter()).element)).toBe(true)
+  expect(shell.classes()).not.toContain('touch-arrange')
+})
+
 it('separates scrolling, long press and explicit compact reorder from desktop geometry', async () => {
   const compact = ref(true)
   const layout = {version: 1 as const, snap: false, positions: {a:{x:800,y:9800}}}
