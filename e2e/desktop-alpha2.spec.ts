@@ -998,7 +998,7 @@ test('desktop chrome uses compact menu clock and coherent Finder Spotlight overv
  await finder.getByRole('button',{name:'关闭 Finder'}).click()
  await page.getByRole('button',{name:'打开 Spotlight'}).click()
  const palette=page.getByRole('dialog',{name:'Spotlight'})
- await expect(palette.getByRole('combobox')).toHaveCSS('font-size','25px')
+ await expect(palette.getByRole('combobox')).toHaveCSS('font-size','22px')
  await expect(palette.locator('header > svg')).toBeVisible()
  await expect(palette.locator('.spotlight-icon').first()).toBeVisible()
  await page.screenshot({path:'test-results/mac38-spotlight.png',animations:'disabled'})
