@@ -76,6 +76,42 @@ test('a foreign folder opens its contents in the correct workspace and returns f
   await expect(folder).toHaveCount(0)
 })
 
+test('local keyboard discovery previews only the chosen Space and stays offline until Shift+Enter', async ({ page, context }) => {
+  await seed(page, {
+    ...workspaceData,
+    'inftab.preferences.v1': { openShortcutsInNewTab: false, hiddenLauncherIds: ['calculator'] },
+    'inftab.shortcuts.v1': [{ ...remoteLink, tags: ['资料'], icon: 'https://icons.example/remote.png' }],
+  })
+  const home = page.url()
+  const outgoing: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).origin !== new URL(home).origin) outgoing.push(request.url())
+  })
+  const input = await startSearch(page, '工作 ＲＥＭＯＴＥ 资料')
+  await input.press('Enter')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  await page.getByRole('button', { name: '全部工作区', exact: true }).click()
+  await expect(page.getByRole('option', { name: 'Remote target', selected: true })).toBeVisible()
+  await input.fill('calculator')
+  await expect(page.getByRole('option')).toHaveCount(0)
+  await input.fill('Team links')
+  await expect(page.getByRole('option', { name: 'Team links', selected: true })).toContainText('工作 · 1 项 · Remote target')
+  await input.dispatchEvent('keydown', { key: 'PageDown', isComposing: true, bubbles: true })
+  await expect(page.getByRole('option', { name: 'Team links', selected: true })).toBeVisible()
+  await input.press('PageDown')
+  await expect(page.getByRole('option', { name: 'Remote target', selected: true })).toBeVisible()
+  await expect(input).toBeFocused()
+  expect(outgoing).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('inftab.active-home-workspace.v1')!))).toBe('default')
+  await context.route('https://remote.example/**', route => route.fulfill({ contentType: 'text/html', body: 'Remote' }))
+  const opened = context.waitForEvent('page')
+  await input.press('Shift+Enter')
+  const target = await opened
+  await expect(target).toHaveURL(remoteLink.url)
+  expect(page.url()).toBe(home)
+  await target.close()
+})
+
 test('relevance, full-width input and multi-word matching work without leaving local search', async ({ page }) => {
   const items = [
     { id: 'url', title: 'Reference', url: 'https://vue.example/' },

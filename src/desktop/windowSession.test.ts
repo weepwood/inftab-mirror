@@ -1,7 +1,23 @@
-import {describe,it,expect} from 'vitest'
-import {sanitizeWindowSession} from './windowSession'
+import {describe,it,expect,vi} from 'vitest'
+import {readWindowSession,saveWindowSession,sanitizeWindowSession} from './windowSession'
+import {hideApplication} from './windowManager'
 const spaces=[{id:'default',name:'主页',itemIds:[]},{id:'work',name:'工作',itemIds:['folder']}]
 describe('desktop session restoration',()=>{
+ it('round-trips only the existing v1 fields and ignores injected app visibility', () => {
+  const windows = [
+   { workspaceId:'work', spaceId:'default', folderId:'folder', minimized:true, maximized:false, browseWorkspaceId:'work', browseFolderId:'folder' },
+   { workspaceId:'default', spaceId:'work', panelId:'notes', minimized:false, maximized:true },
+  ]
+  const original = sanitizeWindowSession({ windows }, spaces, ['folder'])
+  const setItem = vi.fn()
+  vi.stubGlobal('sessionStorage', { setItem, getItem: () => setItem.mock.calls[0]![1] })
+  try {
+   saveWindowSession(hideApplication(hideApplication(original, 'finder'), 'notes'))
+   expect(setItem).toHaveBeenCalledExactlyOnceWith('inftab.window-session.v1', JSON.stringify({ windows }))
+   expect(readWindowSession(spaces, ['folder'])).toEqual(original)
+   expect(sanitizeWindowSession({ hidden:['finder'], windows:windows.map(w => ({ ...w, hidden:true })) }, spaces, ['folder'])).toEqual(original)
+  } finally { vi.unstubAllGlobals() }
+ })
  it('keeps only supported tool windows and valid folder references',()=>{
   const result=sanitizeWindowSession({windows:[{panelId:'unknown'},{panelId:'todos',workspaceId:'gone',spaceId:'work',minimized:true},{panelId:'todos'},{workspaceId:'work',folderId:'folder',spaceId:'gone',maximized:true},{workspaceId:'gone',folderId:'missing'}]},spaces,['folder'])
   expect(result.windows).toHaveLength(3)

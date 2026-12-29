@@ -34,6 +34,7 @@ interface Result extends SpotlightResult {
 
 const root = ref<HTMLElement>()
 const input = ref<HTMLInputElement>()
+const composing = ref(false)
 const query = ref('')
 const local = ref(props.local)
 const scope = ref(0)
@@ -68,6 +69,7 @@ const results = computed<Result[]>(() => {
   for (const command of filterCommands(text)) {
     const id = command.id
     const action = id.startsWith('panel:') ? id.slice(6) : undefined
+    if (action && props.hiddenItemIds.includes(action)) continue
     const group = action || id === 'desktop:finder' || id === 'launchpad' ? '应用' : '命令'
     groups[group]!.push({ ...command, action, group })
   }
@@ -101,6 +103,19 @@ const results = computed<Result[]>(() => {
 })
 
 const current = computed(() => results.value[selected.value])
+const preview = computed(() => {
+  const match = current.value?.match
+  const folder = match?.item.folder
+  if (!folder) return current.value?.excerpt
+  const members = new Set(props.workspaces.find(w => w.id === match.workspaceId)?.itemIds)
+  const links = new Set(folder.shortcutIds)
+  const children = props.items.filter(item => members.has(item.id) && !props.hiddenItemIds.includes(item.id)
+    && (item.folder?.parentId === folder.id || item.shortcut && links.has(item.id)))
+  return [children.length + ' 项', ...children.slice(0, 3).map(item => item.title)].join(' · ')
+})
+function description(result: Result) {
+  return current.value === result && preview.value ? result.detail + ' · ' + preview.value : result.detail
+}
 
 function icon(result: Result) {
   if (result.action) return launcherIcons[result.action]
@@ -128,10 +143,8 @@ watch(results, list => {
   selected.value = list.length && list[0]?.id !== 'search' ? 0 : -1
 }, { immediate: true })
 
-function move(direction: number) {
-  const count = results.value.length
-  if (!count) return
-  selected.value = (selected.value + direction + count) % count
+function select(index: number) {
+  selected.value = index
   void nextTick(() => root.value?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' }))
 }
 
@@ -153,18 +166,23 @@ function run(result?: Result, event?: MouseEvent) {
 }
 
 function keydown(event: KeyboardEvent) {
-  if (isComposingKey(event)) { event.stopPropagation(); return }
+  if (composing.value || isComposingKey(event)) { event.stopPropagation(); return }
   if (event.key === 'Escape') {
     event.stopPropagation()
     event.preventDefault()
     emit('close')
   } else if (event.target === input.value) {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const count = results.value.length
+    if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
-      move(event.key === 'ArrowDown' ? 1 : -1)
+      select((selected.value + (event.key === 'ArrowDown' ? 1 : -1) + count) % count)
+    } else if (event.key === 'PageUp' || event.key === 'PageDown') {
+      event.preventDefault()
+      const last = count - (results.value.at(-1)?.id === 'search' ? 2 : 1)
+      if (last >= 0) select(event.key === 'PageUp' ? 0 : last)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      run(current.value)
+      run(current.value, event.ctrlKey || event.metaKey || event.shiftKey ? new MouseEvent('click', event) : undefined)
     }
   }
 }
@@ -177,6 +195,7 @@ onMounted(() => input.value?.focus())
     <header>
       <Search :size="28" aria-hidden="true" />
       <input ref="input" v-model="query" type="search" role="combobox" :aria-label="local ? '搜索快捷入口名称或网址' : 'Spotlight 搜索'"
+        @compositionstart="composing = true" @compositionend="composing = false"
         :placeholder="local ? '搜索快捷入口名称或网址' : 'Spotlight 搜索'" autocomplete="off" spellcheck="false"
         maxlength="200" aria-expanded="true" aria-controls="spotlight-results" aria-autocomplete="list"
         :aria-activedescendant="selected >= 0 ? 'result-' + selected : undefined" />
@@ -191,12 +210,12 @@ onMounted(() => input.value?.focus())
         <div id="spotlight-results" role="listbox" aria-label="搜索结果">
           <template v-for="(result, i) in results" :key="result.id">
             <div v-if="!local && results[i-1]?.group !== result.group" class="spotlight-group" aria-hidden="true">{{ result.group }}</div>
-            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="result.detail" :aria-selected="i === selected"
+            <div :id="'result-' + i" role="option" :aria-label="result.label" :aria-description="description(result)" :aria-selected="i === selected"
               class="spotlight-option" :class="{ 'spotlight-top': i === 0 && result.id !== 'search' }"
               @pointermove="result.id !== 'search' && $event.pointerType !== 'touch' && (selected = i)" @click="run(result, $event)"
               @auxclick.middle.prevent="result.match && run(result, $event)">
               <ResultIcon :result="result" />
-              <span>{{ result.label }}</span><small>{{ result.detail }}</small>
+              <span>{{ result.label }}</span><small>{{ description(result) }}</small>
             </div>
           </template>
         </div>
@@ -211,12 +230,13 @@ onMounted(() => input.value?.focus())
       <aside v-if="current && current.id !== 'search'" class="spotlight-preview" aria-hidden="true">
         <ResultIcon :result="current" />
         <strong>{{ current.label }}</strong>
-        <small>{{ current.match?.item.shortcut ? current.path : current.group }}</small>
-        <span v-if="current.detail !== current.group">{{ current.match?.item.shortcut?.url ?? current.detail }}</span>
+        <small>{{ current.match && !current.action ? current.path : current.group }}</small>
+        <span v-if="preview || current.detail !== current.group">{{ preview ?? current.match?.item.shortcut?.url ?? current.detail }}</span>
       </aside>
     </div>
     <footer>
       <span>{{ local ? '仅在本机查找' : 'Spotlight' }}</span>
+      <span v-if="current?.match?.item.shortcut" class="spotlight-new-tab">⇧ ↵ 新标签页</span>
       <span>↑ ↓ 选择</span><span>↵ 打开</span><span>Esc 关闭</span>
     </footer>
   </div>
@@ -231,7 +251,13 @@ onMounted(() => input.value?.focus())
   gap: 14px;
   color: var(--mac-muted);
 }
-.spotlight header { padding: 15px 76px 15px 20px; border-bottom: 1px solid var(--mac-line); }
+.spotlight header {
+  padding: 15px 76px 15px 20px;
+  border-bottom: 1px solid var(--mac-separator);
+  background: var(--mac-sheen, none);
+}
+.spotlight header:focus-within { box-shadow: inset 0 -2px var(--mac-focus); }
+.spotlight header:focus-within > svg { color: var(--mac-accent-ink); }
 .spotlight header input {
   flex: 1;
   min-width: 0;
@@ -240,9 +266,9 @@ onMounted(() => input.value?.focus())
   border: 0;
   background: transparent;
   color: var(--mac-ink);
-  font: 400 25px/1.25 var(--mac-font);
+  font: 400 var(--mac-size-display)/1.25 var(--mac-font);
   letter-spacing: -.02em;
-  caret-color: var(--ui-accent-text);
+  caret-color: var(--mac-focus);
 }
 .spotlight header input:focus-visible { outline: none; }
 .spotlight header input::placeholder { color: var(--mac-muted); }
@@ -252,15 +278,14 @@ onMounted(() => input.value?.focus())
   gap: 2px;
   overflow-x: auto;
   white-space: nowrap;
-  scrollbar-width: thin;
   border-radius: 24px;
   background: var(--bar-hover);
-  font-size: 12px;
+  font-size: var(--mac-size-label);
 }
 .spotlight-scopes button { flex: 1 0 auto; border-radius: 18px; background: transparent; min-height: 32px; white-space: nowrap; }
 .spotlight-scopes span { margin-inline: 8px; }
 .spotlight-scopes button[aria-pressed=true] { color: var(--mac-ink); background: var(--mac-window); box-shadow: var(--mac-edge), 0 1px 4px #0002; font-weight: 600; }
-.spotlight-scopes button:focus-visible { outline-offset: -2px; }
+.spotlight-scopes button:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: -2px; }
 .spotlight-body { display: flex; min-height: 0; }
 .spotlight-results {
   flex: 1;
@@ -270,9 +295,8 @@ onMounted(() => input.value?.focus())
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
-  scrollbar-width: thin;
 }
-.spotlight-group { padding: 9px 11px 5px; font-size: 12px; font-weight: 600; color: var(--mac-muted); }
+.spotlight-group { padding: 9px 11px 5px; font-size: var(--mac-size-label); font-weight: 600; color: var(--mac-muted); }
 .spotlight-option {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
@@ -290,7 +314,7 @@ onMounted(() => input.value?.focus())
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.spotlight-option small { max-width: min(260px, 34vw); font-size: 12px; color: var(--mac-muted); }
+.spotlight-option small { max-width: min(260px, 34vw); font-size: var(--mac-size-label); color: var(--mac-muted); }
 .spotlight-option.spotlight-top {
   grid-template-columns: 40px minmax(0, 1fr);
   gap: 1px 12px;
@@ -301,17 +325,20 @@ onMounted(() => input.value?.focus())
 }
 .spotlight-top[aria-selected=false] { background: var(--bar-hover); }
 .spotlight-option.spotlight-top > :first-child { grid-row: span 2; --folder-size: 40px; margin: 0; }
-.spotlight-top .spotlight-icon { width: 40px; height: 40px; border-radius: 10px; }
+.spotlight-top .spotlight-icon { width: 40px; height: 40px; }
 .spotlight-top svg { width: 24px; height: 24px; }
 .spotlight-option.spotlight-top small { max-width: 100%; font-weight: 400; }
-.spotlight-option[aria-selected=true] { background: var(--mac-selection); color: var(--mac-selection-ink); }
+.spotlight-option[aria-selected=true] {
+  background: var(--mac-selection);
+  color: var(--mac-selection-ink);
+  box-shadow: var(--mac-edge), 0 1px 3px #0002;
+}
 .spotlight-option[aria-selected=true] small { color: inherit; }
 .spotlight-icon {
   display: grid;
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
   background: var(--bar-hover);
 }
 .spotlight-icon:is([data-system="desktop:finder"],[data-system="launchpad"]) svg { visibility: hidden; }
@@ -319,7 +346,7 @@ onMounted(() => input.value?.focus())
 .spotlight-empty { padding: 24px 0 32px; text-align: center; color: var(--mac-muted); }
 .spotlight-empty button { margin: 5px; color: var(--mac-ink); }
 .spotlight-more { display: block; margin: 8px auto; }
-.spotlight footer { padding: 10px 20px; border-top: 1px solid var(--mac-line); font-size: 12px; }
+.spotlight footer { padding: 10px 20px; border-top: 1px solid var(--mac-separator); font-size: var(--mac-size-label); }
 .spotlight footer span:first-child { margin-right: auto; font-weight: 600; }
 .spotlight-preview { display: none; }
 @media (min-width: 900px) and (min-height: 500px) {
@@ -333,18 +360,21 @@ onMounted(() => input.value?.focus())
     align-items: center;
     justify-content: center;
     gap: 8px;
-    flex: 0 0 35%;
+    flex: 0 0 calc(35% - 12px);
     min-width: 0;
+    margin: 8px 10px 8px 2px;
     padding: 20px;
-    border-left: 1px solid var(--mac-line);
-    background: color-mix(in srgb, var(--mac-window) 34%, transparent);
+    border: 1px solid var(--mac-line);
+    border-radius: var(--mac-radius-window);
+    background: var(--mac-preview);
+    box-shadow: var(--mac-edge), 0 2px 5px #0001;
     text-align: center;
     overflow-wrap: anywhere;
     line-height: 1.4;
   }
-  .spotlight-preview .spotlight-icon { width: 72px; height: 72px; border-radius: 17px; }
-  .spotlight-preview .spotlight-icon[data-system^="item:"]:not(.builtin) { background: var(--mac-selection-soft); color: var(--ui-accent-text); }
-  .spotlight-preview svg { width: 62%; height: 62%; }
+  .spotlight-preview .spotlight-icon { width: 72px; height: 72px; }
+  .spotlight-preview .spotlight-icon[data-system^="item:"]:not(.builtin) { background: var(--mac-selection-soft); color: var(--mac-accent-ink); }
+  .spotlight-preview svg { width: var(--mac-icon-glyph); height: var(--mac-icon-glyph); }
   .spotlight-preview .mac-folder-icon { --folder-size: 76px; }
   .spotlight-preview :is(strong, small, span:last-child) {
     max-width: 100%;
@@ -353,16 +383,16 @@ onMounted(() => input.value?.focus())
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
-  .spotlight-preview strong { margin-top: 8px; font-size: 19px; font-weight: 600; }
-  .spotlight-preview small { color: var(--mac-muted); font-size: 13px; }
-  .spotlight-preview span:last-child { font-size: 13px; -webkit-line-clamp: 4; }
+  .spotlight-preview strong { margin-top: 8px; font-size: var(--mac-size-title); font-weight: 600; }
+  .spotlight-preview small { color: var(--mac-muted); font-size: var(--mac-size-body); }
+  .spotlight-preview span:last-child { font-size: var(--mac-size-body); -webkit-line-clamp: 4; }
 }
 @media (max-width: 480px), (max-height: 450px) {
   .spotlight header { padding: 8px 56px 8px 12px; gap: 8px; }
-  .spotlight header input { font-size: 18px; }
+  .spotlight header input { font-size: var(--mac-size-title); }
   .spotlight-scopes { margin: 6px 8px 0; }
   .spotlight-scopes button { padding-inline: 4px; }
-  .spotlight footer { padding: 9px 12px; font-size: 11px; gap: 8px; }
+  .spotlight footer { padding: 9px 12px; font-size: var(--mac-size-caption); gap: 8px; }
   .spotlight-option { gap: 8px; padding: 8px; }
   .spotlight-option small { max-width: 26vw; }
 }

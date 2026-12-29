@@ -605,6 +605,32 @@ const pagerProps = {
 const active = '.shortcut-page[aria-hidden="false"]'
 const endTransform = () => Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'transform' })
 
+it('keeps a single searchable tab stop on the visible page without loading remote result icons', async () => {
+  installAnimationEnvironment()
+  const results = items.map(item => ({ ...item, icon: 'https://icons.example/' + item.id }))
+  const wrapper = mount(ShortcutGrid, { attachTo: document.body, props: {
+    ...pagerProps, items: results, transitionDuration: 0, searching: true, searchIndex: 0,
+  } })
+  try {
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.get(active + ' [aria-current=true]').attributes('id')).toBe('lp-0')
+    await wrapper.setProps({ currentPage: 1, searchIndex: 3 })
+    const selected = wrapper.get<HTMLButtonElement>(active + ' [aria-current=true]')
+    expect(wrapper.findAll('.shortcut-open[aria-current]')).toHaveLength(1)
+    expect(selected.attributes('id')).toBe('lp-3')
+    expect(wrapper.findAll('.shortcut-open:not([tabindex="-1"])')).toHaveLength(1)
+    selected.element.focus()
+    expect(document.activeElement).toBe(selected.element)
+    await selected.trigger('click')
+    expect(wrapper.emitted('open')?.[0]?.[0]).toEqual(results[3])
+    await wrapper.setProps({ searching: false, searchIndex: undefined })
+    expect(wrapper.find('.shortcut-open[aria-current], .shortcut-open[tabindex], .shortcut-open[id]').exists()).toBe(false)
+    expect(wrapper.find('img').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('keeps one destination interactive across rapid two-page wraps and reversal', async () => {
   installAnimationEnvironment()
   const wrapper = mount(ShortcutGrid, { props: pagerProps })

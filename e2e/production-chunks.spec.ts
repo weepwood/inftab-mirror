@@ -99,6 +99,41 @@ test('loads the ToolWindow plugin registry only after a tool is opened', async (
   expect(registryRequests).toHaveLength(1)
 })
 
+test('the switcher and App Exposé reuse the Finder chunk and keep settings lazy', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', request => {
+    const group = /\/assets\/(window-manager|tool-window|settings-tools|local-tools|launchpad|spotlight)-[^/]+\.js$/
+      .exec(new URL(request.url()).pathname)?.[1]
+    if (group) requests.push(group)
+  })
+  const menu = page.locator('[data-menu="窗口"]')
+  await menu.click()
+  await expect(page.getByRole('menu', { name: '窗口菜单' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /切换应用/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  expect(requests).toEqual([])
+
+  await page.getByRole('button', { name: 'Finder', exact: true }).click()
+  const search = page.locator('.finder.active').getByLabel('搜索 Finder')
+  await search.fill('留在当前窗口')
+  await menuAction(page, 'Inftab', '隐藏 Finder')
+  await expect(page.locator('.finder')).toBeHidden()
+  await menuAction(page, '窗口', '切换应用')
+  const switcher = page.getByRole('dialog', { name: '应用切换器' })
+  await expect(switcher.getByRole('button', { name: /Finder.*已隐藏/ })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(search).toHaveValue('留在当前窗口')
+  await menuAction(page, '窗口', '显示 Finder 的全部窗口')
+  await expect(page.locator('.mission-window-card.is-active')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  expect(requests).toEqual(['window-manager'])
+
+  await menuAction(page, 'Inftab', 'Finder 快捷键')
+  await expect(page.locator('[data-group=keyboard]')).toContainText('App Exposé')
+  expect(requests.sort()).toEqual(['settings-tools', 'tool-window', 'window-manager'])
+})
+
 test('daily backups leave settings and recovery lazy until the user opens settings', async ({ page }) => {
   const requests: string[] = []
   page.on('request', (request) => {
@@ -169,6 +204,45 @@ test('recovers a cached production homepage widget chunk failure after reloading
   await page.getByRole('button', { name: '重新加载页面', exact: true }).click()
   await expect(page.locator('[data-widget-id="todo-summary"]')).toBeVisible()
   expect(chunkRequests).toBeGreaterThan(failedWidgetRequests)
+})
+
+test('the desktop and each search surface defer all local tools until explicitly opened', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('inftab.notes.v1', JSON.stringify([
+    { id: 'hit', title: '本地记录', body: '前'.repeat(100) + '命中 Draft' + '后'.repeat(100), updatedAt: 1 },
+  ])))
+  const groups: string[] = []
+  const external: string[] = []
+  const origin = new URL(page.url()).origin
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.origin !== origin) external.push(url.href)
+    const group = /\/assets\/(spotlight|launchpad|tool-window|local-tools|settings-tools|browser-tools)-[^/]+\.js$/.exec(url.pathname)?.[1]
+    if (group) groups.push(group)
+  })
+  await page.reload()
+  await expect(page.locator('.desktop-surface')).toBeVisible()
+  await expect(page.locator('.home-dock')).toBeVisible()
+  expect(groups).toEqual([])
+  await page.getByRole('button', { name: '打开 Spotlight', exact: true }).click()
+  const search = page.getByRole('combobox', { name: 'Spotlight 搜索' })
+  await search.fill('命中 ＤＲＡＦＴ')
+  await expect(page.locator('.spotlight-preview')).toContainText('命中 Draft')
+  await search.fill('2*(123+456)')
+  await search.press('Enter')
+  await expect(search).toBeFocused()
+  await search.fill('calculator')
+  await expect(page.getByRole('option', { name: '计算器', selected: true })).toBeVisible()
+  expect(groups).toEqual(['spotlight'])
+  await search.press('Escape')
+  await page.getByRole('button', { name: 'Launchpad', exact: true }).click()
+  const filter = page.getByRole('searchbox', { name: '搜索 Launchpad' })
+  await filter.fill('calculator')
+  await expect(page.locator('.launchpad [aria-current=true]')).toHaveAccessibleName('打开计算器')
+  expect(groups).toEqual(['spotlight', 'launchpad'])
+  expect(external).toEqual([])
+  await filter.press('Enter')
+  await expect(page.locator('.calculator-content')).toBeVisible()
+  expect(groups.sort()).toEqual(['launchpad', 'local-tools', 'spotlight', 'tool-window'])
 })
 
 test('Spotlight stays lazy and locks the desktop before the search input is ready', async ({ page }) => {
@@ -368,7 +442,7 @@ test('default launcher only fetches the search component when requested', async 
 test('a desktop with no session checks transactions without loading windows or the Launchpad grid', async ({ page }) => {
   const requests: string[] = []
   page.on('request', request => {
-    const group = /\/assets\/(mac-shell|desktop-transactions|desktopOperations|window-manager|tool-window|launchpad|spotlight)-[^/]+\.js$/.exec(new URL(request.url()).pathname)?.[1]
+    const group = /\/assets\/(mac-shell|desktop-transactions|desktopOperations|window-manager|tool-window|local-tools|launchpad|spotlight)-[^/]+\.js$/.exec(new URL(request.url()).pathname)?.[1]
     if (group) requests.push(group)
   })
   await expect(page.locator('.desktop-icon').first()).toBeVisible()

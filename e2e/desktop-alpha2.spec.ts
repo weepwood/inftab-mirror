@@ -1,5 +1,5 @@
 import { openSystemSettings, openLaunchpad } from './shell'
-import {test,expect,type Page} from '@playwright/test'
+import {test,expect,type Locator,type Page} from '@playwright/test'
 
 // Minimized Finder windows have their own Dock buttons, named after the
 // current location. The permanent Finder button activates the latest window.
@@ -38,10 +38,12 @@ test('Finder folder membership and window controls '+themeMode,async({page},info
  await finder.getByRole('button',{name:'Alpha folder',exact:true}).first().click()
  await expect(finder.locator('.finder-items button').filter({hasText:'Alpha link'})).toBeVisible()
  await finder.getByRole('button',{name:'列表视图'}).click()
- await info.attach('finder-'+themeMode,{body:await page.screenshot(),contentType:'image/png'})
- await page.screenshot({path:'test-results/finder-'+themeMode+'.png'})
+ const screenshot=await page.screenshot({path:'test-results/finder-'+themeMode+'.png',animations:'disabled'})
+ await info.attach('finder-'+themeMode,{body:screenshot,contentType:'image/png'})
  await finder.getByRole('button',{name:'最小化 Finder'}).click()
  await expect(finder).toBeHidden()
+ // The role disappears at aria-hidden, before v-show finishes minimizing.
+ await expect(page.locator('.window-frame.finder')).toBeHidden()
  await dockWindow(page,'Alpha folder').click()
  await expect(finder).toBeVisible()
  await finder.locator('.finder-items button').filter({hasText:'Alpha link'}).click()
@@ -145,12 +147,14 @@ test('independent Finder windows restore from overview and preserve navigation',
  await expect(windows).toHaveCount(1)
  await windows.first().getByRole('button',{name:'最小化 Finder'}).click()
  await expect(dockWindow(page,'Window folder')).toBeVisible()
+ await expect(page.locator('.window-frame.finder')).toBeHidden()
  await page.locator('[data-menu="文件"]').click()
  await page.getByRole('menuitem',{name:'打开 Finder',exact:true}).click()
  await expect(windows).toHaveCount(1)
  await expect(windows.locator('.finder-title strong')).toHaveText('主页')
  await dockWindow(page,'Window folder').click()
  await expect(windows).toHaveCount(2)
+ await expect(page.locator('.finder.mac-window-enter-active')).toHaveCount(0)
  await page.locator('.mission-control-trigger').click()
  const overview=page.getByRole('dialog',{name:'Mission Control'})
  await expect(overview).toBeVisible()
@@ -161,6 +165,109 @@ test('independent Finder windows restore from overview and preserve navigation',
  await active.getByRole('button',{name:'主页',exact:true}).click()
  await active.getByRole('button',{name:'返回',exact:true}).click()
  await expect(active.locator('.finder-title strong')).toHaveText('Window folder')
+})
+
+test.describe('Application menu and App Exposé', () => {
+  test('hidden and minimized windows still count towards the eight-window limit', async ({ page }) => {
+    await page.addInitScript(() => {
+      const tools = ['notes', 'todos', 'habits', 'countdowns', 'calendar', 'calculator', 'focus-timer']
+      sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({
+        windows: [...tools.map(panelId => ({ panelId, minimized: true })), { workspaceId: 'default' }],
+      }))
+    })
+    await page.goto('/')
+    const frames = page.locator('.window-frame')
+    const appMenu = page.locator('[data-menu="Inftab"]')
+    await expect(frames).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '隐藏 Finder' }).click()
+    await expect(page.locator('.window-frame[inert]')).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '系统设置…' }).click()
+    await expect(page.locator('.window-limit')).toContainText('最多打开 8 个窗口')
+    await expect(frames).toHaveCount(8)
+    await expect(page.locator('.window-frame[data-panel=settings]')).toHaveCount(0)
+    await page.locator('[data-menu="窗口"]').click()
+    await page.getByRole('menuitem', { name: /切换应用/ }).click()
+    const switcher = page.getByRole('dialog', { name: '应用切换器' })
+    await expect(switcher.getByRole('button')).toHaveCount(8)
+    await switcher.getByRole('button', { name: /Finder.*已隐藏/ }).click()
+    await expect(page.locator('.finder.active')).toBeFocused()
+    await expect(frames).toHaveCount(8)
+    await appMenu.click()
+    await page.getByRole('menuitem', { name: '退出 Finder' }).click()
+    await expect(frames).toHaveCount(7)
+    await openSystemSettings(page)
+    await expect(frames).toHaveCount(8)
+    await expect(page.locator('.window-limit')).toHaveCount(0)
+  })
+
+  for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768], [390, 844], [844, 390]] as const) {
+    for (const themeMode of ['light', 'dark']) {
+      test(`restores a hidden Finder group at ${width}x${height} in ${themeMode} mode`, async ({ page }, info) => {
+        await page.setViewportSize({ width, height })
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.addInitScript(themeMode => {
+          localStorage.setItem('inftab.preferences.v1', JSON.stringify({ themeMode, dockItemIds: ['notes'] }))
+          localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+            { id: 'default', name: '主页', itemIds: ['notes'] }, { id: 'work', name: '工作', itemIds: [] },
+          ]))
+          sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({ windows: [
+            { workspaceId: 'work', spaceId: 'default', minimized: true },
+            { workspaceId: 'default', spaceId: 'default' },
+          ] }))
+        }, themeMode)
+        await page.goto('/')
+        const capture = async (name: string) => info.attach(name, {
+          body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png',
+        })
+        const menu = page.locator('[data-menu="窗口"], [data-menu="更多"]')
+        const finder = page.locator('.finder.active')
+        const search = finder.getByLabel('搜索 Finder')
+        const dock = page.locator('[data-system="desktop:finder"]')
+        await search.fill('保留查询')
+        await page.locator('[data-menu="Inftab"]').click()
+        await page.getByRole('menuitem', { name: '关于 Finder' }).click()
+        await expect(page.locator('.app-info')).toContainText('2 个窗口 · 主页')
+        await capture('application-menu')
+        await page.getByRole('menuitem', { name: '隐藏 Finder' }).click()
+        await expect(page.locator('.finder[inert]')).toHaveCount(2)
+        await expect(dock).toHaveAccessibleDescription('已隐藏')
+        await expect(dock).toHaveAttribute('data-running', 'true')
+        await page.locator('[data-dock-item-id="notes"]').click()
+        await expect(page.locator('.window-frame.active .note-add')).toBeVisible()
+        await expect(page.locator('.active-app')).toHaveText('笔记')
+        await menu.click()
+        await expect(page.locator('.window-menu-item').filter({ hasText: '已隐藏 · 已最小化' })).toHaveCount(1)
+        await page.getByRole('menuitem', { name: /切换应用/ }).click()
+        const switcher = page.getByRole('dialog', { name: '应用切换器' })
+        await expect(switcher.locator('strong')).toHaveText(['笔记', 'Finder'])
+        await capture('app-switcher')
+        await switcher.getByRole('button', { name: /Finder.*已隐藏/ }).click()
+        await expect(finder).toBeFocused()
+        await expect(search).toHaveValue('保留查询')
+        await expect(page.locator('.finder[inert]')).toHaveCount(1)
+        await expect(dock.locator('.dock-running-dot')).toHaveAttribute('data-state', 'current')
+        await capture('finder-restored')
+        await menu.click()
+        await page.getByRole('menuitem', { name: /显示 Finder 的全部窗口/ }).click()
+        const overview = page.getByRole('dialog', { name: 'Mission Control' })
+        await expect(overview.locator('.mission-header strong')).toHaveText('Finder 的窗口')
+        await expect(overview.locator('.mission-window-card')).toHaveCount(2)
+        await expect(overview.locator('[data-preview=finder]')).toHaveCount(2)
+        await expect(overview.locator('.mission-window-card.is-active')).toBeFocused()
+        await capture('app-expose')
+        await page.keyboard.press('ArrowDown')
+        await expect(overview.locator('.mission-window-card.is-minimized')).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect(finder.locator('.finder-title strong')).toHaveText('工作')
+        await menu.click()
+        await page.getByRole('menuitem', { name: /切换同应用窗口/ }).click()
+        await expect(search).toHaveValue('保留查询')
+        await expect(finder).toBeFocused()
+      })
+    }
+  }
 })
 
 test('Spotlight opens Finder and window overview',async({page})=>{
@@ -206,6 +313,79 @@ test('desktop tool windows share lifecycle without replacing Finder',async({page
  await expect(notes).toBeVisible()
  await expect(page.getByRole('dialog',{name:'Finder 入口管理'})).toBeVisible()
 })
+
+for (const themeMode of ['light', 'dark']) {
+ test('Spotlight and Launchpad keep local previews and focus across viewport boundaries ' + themeMode, async ({page}, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(theme => {
+   const style = { color: '#3567aa', mark: 'D' }
+   localStorage.setItem('inftab.preferences.v1', JSON.stringify({ themeMode: theme }))
+   localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(['one', 'two'].map(id => ({
+    ...style, id, title: '资料 ' + id, url: 'https://' + id + '.example/',
+   }))))
+   localStorage.setItem('inftab.folders.v1', JSON.stringify([{ ...style, id: 'project', title: '项目资料', shortcutIds: ['two', 'one'] }]))
+   localStorage.setItem('inftab.notes.v1', JSON.stringify([{
+    id: 'preview', title: '发布计划', updatedAt: 1,
+    body: '首段隐私' + '前文'.repeat(400) + 'Release 发布清单' + '后文'.repeat(400) + '尾段隐私',
+   }]))
+   localStorage.setItem('inftab.todos.v1', JSON.stringify([{ id: 'task', title: '确认发布时间', done: false }]))
+  }, themeMode)
+  await page.goto('/')
+  await page.getByRole('button', { name: '打开 Spotlight', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Spotlight' })
+  const input = dialog.getByRole('combobox')
+  await expect(input).toBeFocused()
+  await expect(dialog).not.toContainText(/发布计划|确认发布时间|发布清单/)
+  await input.fill('发布 ＲＥＬＥＡＳＥ')
+  const preview = dialog.locator('.spotlight-preview')
+  const hit = dialog.getByRole('option', { name: '发布计划', selected: true })
+  await expect(hit).toHaveAccessibleDescription(/Release 发布清单/)
+  await expect(dialog).not.toContainText(/首段隐私|尾段隐私/)
+  const sizes = [[1440, 900], [1280, 720], [390, 844], [320, 568], [844, 390]] as const
+  for (const [width, height] of [...sizes, [899, 720], [900, 720]]) {
+   await page.setViewportSize({ width, height })
+   if (width >= 900) {
+    await expect(preview).toBeVisible()
+    await expect(preview).toContainText('Release 发布清单')
+   } else {
+    await expect(preview).toBeHidden()
+    await expect(hit.locator('small')).toBeVisible()
+    await expect(hit).toContainText('Release 发布清单')
+   }
+   await expect(input).toBeFocused()
+   await expect(dialog.locator('footer')).toBeInViewport()
+   expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+   await page.screenshot({ path: info.outputPath('spotlight-' + width + '.png'), animations: 'disabled' })
+  }
+  await input.fill('确认发布时间')
+  await expect(preview).toContainText('未完成')
+  await input.fill('')
+  await expect(dialog).not.toContainText(/发布计划|确认发布时间|发布清单/)
+  await input.fill('no-local-match-852')
+  await input.press('Enter')
+  await expect(input).toBeFocused()
+  await input.press('Escape')
+  await openLaunchpad(page)
+  const filter = page.getByRole('searchbox', { name: '搜索 Launchpad' })
+  await filter.fill('项目资料')
+  for (const [width, height] of sizes) {
+   await page.setViewportSize({ width, height })
+   await expect(page.locator('.shortcut-open[aria-current=true]')).toHaveAccessibleName('打开项目资料')
+   await page.screenshot({ path: info.outputPath('launchpad-' + width + '.png'), animations: 'disabled' })
+   await filter.press('Enter')
+   const folder = page.getByRole('dialog', { name: '项目资料', exact: true })
+   await expect(folder.locator('.folder-launcher').first()).toBeFocused()
+   await expect(folder.locator('.folder-launcher small')).toHaveText(['two.example', 'one.example'])
+   await page.keyboard.press('ArrowRight')
+   await expect(folder.locator('.folder-launcher').last()).toBeFocused()
+   await page.screenshot({ path: info.outputPath('folder-' + width + '.png'), animations: 'disabled' })
+   await page.keyboard.press('Escape')
+   await expect(filter).toBeFocused()
+   await expect(filter).toHaveValue('项目资料')
+  }
+ })
+}
 
 test('Spotlight opens local notes and workspace records',async({page})=>{
  await page.addInitScript(()=>{
@@ -284,6 +464,85 @@ test('Dock indicates running tools and restores their existing windows',async({p
  await expect(tool).toHaveCount(1)
  await tool.getByRole('button',{name:'关闭窗口'}).click()
  await expect(dock).not.toHaveAttribute('data-running','true')
+})
+
+test('dragging a pin back, cancelling and dropping on bare desktop preserve the running tool',async({page},info)=>{
+ await page.setViewportSize({width:1440,height:900})
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.addInitScript(()=>localStorage.setItem('inftab.preferences.v1',JSON.stringify({dockItemIds:['notes'],dockMagnification:false,dockAutoHide:true})))
+ await page.goto('/')
+ const launcher=page.locator('.desktop-icon[data-item-id=todos]')
+ const pin=page.locator('[data-dock-item-id=todos]')
+ const dock=page.locator('.home-dock')
+ const hint=dock.locator('.dock-remove-hint')
+ const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.preferences.v1')!).dockItemIds)
+ const notes=dock.locator('[data-dock-item-id=notes]')
+ await expect(notes).not.toBeInViewport()
+ await launcher.hover()
+ const icon=(await launcher.boundingBox())!
+ await page.mouse.down()
+ await page.mouse.move(icon.x-16,icon.y+20,{steps:5})
+ await expect(notes).toBeInViewport({ratio:1})
+ const target=(await notes.boundingBox())!
+ await page.mouse.move(target.x+6,target.y+20,{steps:12})
+ await page.mouse.move(target.x+6,target.y+20)
+ await page.mouse.up()
+ await expect.poll(saved).toEqual(['todos','notes'])
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport()
+ await pin.click()
+ const tool=page.getByRole('dialog',{name:'待办事项',exact:true})
+ const draft=tool.locator('.inline-add input')
+ await draft.fill('保留草稿')
+ const empty=await page.locator('.desktop-canvas').evaluate(el=>{
+  const rect=el.getBoundingClientRect()
+  for(let y=rect.top+30;y<innerHeight-120;y+=48){
+   for(let x=rect.left+30;x<rect.right;x+=48){
+    if(document.elementFromPoint(x,y)===el)return {x,y}
+   }
+  }
+  throw new Error('No bare desktop drop target')
+ })
+ async function dragOut(){
+  await page.mouse.move(720,899)
+  await expect(pin).toBeInViewport({ratio:1})
+  const box=(await pin.boundingBox())!
+  const x=box.x+box.width/2,y=box.y+box.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x,y-15,{steps:3})
+  await page.mouse.move(empty.x,empty.y,{steps:10})
+  await page.mouse.move(empty.x,empty.y)
+  await expect(hint).toHaveText('从 Dock 移除')
+  await expect(pin).toBeInViewport()
+  return {x,y}
+ }
+ const start=await dragOut()
+ await page.mouse.move(start.x,start.y,{steps:8})
+ await page.mouse.move(start.x,start.y)
+ await expect(hint).toHaveCount(0)
+ await page.mouse.up()
+ await expect(pin).toHaveCount(1)
+ await dragOut()
+ await page.keyboard.press('Escape')
+ await page.mouse.up()
+ await expect(hint).toHaveCount(0)
+ await dragOut()
+ const windowBox=(await tool.boundingBox())!
+ await page.mouse.move(windowBox.x+80,windowBox.y+20,{steps:6})
+ await page.mouse.up()
+ await expect(hint).toHaveCount(0)
+ await expect.poll(saved).toEqual(['todos','notes'])
+ await dragOut()
+ await page.screenshot({path:info.outputPath('dock-remove-preview.png')})
+ await page.mouse.up()
+ await expect.poll(saved).toEqual(['notes'])
+ await expect(pin).toHaveCount(0)
+ await expect(launcher).toHaveCount(1)
+ await expect(draft).toHaveValue('保留草稿')
+ await expect(dock.locator('[data-window][data-panel=todos]')).toHaveAttribute('data-running','true')
+ await expect(dock.locator('[data-system][draggable=false]')).toHaveCount(2)
+ await expect(dock).not.toHaveClass(/dock-dragging/)
 })
 
 test('Finder clipboard copies then cuts across workspaces without losing source data',async({page})=>{
@@ -399,6 +658,128 @@ test('Finder roving focus supports keyboard range selection',async({page})=>{
  await one.click();await one.press('Shift+ArrowDown')
  await expect(two).toBeFocused();await expect(one).toHaveAttribute('aria-pressed','true');await expect(two).toHaveAttribute('aria-pressed','true')
  await two.press('Space');await expect(two).toHaveAttribute('aria-pressed','false')
+ const preview=finder.getByRole('dialog',{name:'快速预览'})
+ await expect(preview).toHaveCount(0)
+ await expect(one).toHaveAttribute('aria-pressed','true')
+ await one.press('Space')
+ await expect(preview).toContainText('Keyboard one')
+ await page.keyboard.press('ArrowRight')
+ await expect(preview).toContainText('Keyboard two')
+ await page.keyboard.press('Space')
+ await expect(preview).toHaveCount(0)
+ await expect(one).toBeFocused()
+ await expect(one).toHaveAttribute('aria-pressed','true')
+ await one.press('Shift+Space')
+ await expect(one).toHaveAttribute('aria-pressed','false')
+ await expect(preview).toHaveCount(0)
+})
+
+test.describe('Finder Quick Look',()=>{
+ const title='中文资料与阅读清单'.repeat(6)
+ const url='https://example.com/'+ 'long-path-'.repeat(180)
+ async function seed(page:Page,themeMode:string){
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.addInitScript(({themeMode,title,url})=>{
+   const style={mark:'读',color:'#467d68'}
+   localStorage.setItem('inftab.preferences.v1',JSON.stringify({themeMode}))
+   localStorage.setItem('inftab.shortcuts.v1',JSON.stringify([
+    {...style,id:'ql-url',title,url,tags:['资料','收藏']},
+    {...style,id:'ql-member',title:'内部链接',url:'https://example.com/member'},
+   ]))
+   localStorage.setItem('inftab.folders.v1',JSON.stringify([
+    {...style,id:'ql-empty',title:'空文件夹',shortcutIds:[]},
+    {...style,id:'ql-parent',title:'阅读资料',shortcutIds:['ql-member']},
+   ]))
+   const order=['ql-empty','ql-url','ql-parent']
+   localStorage.setItem('inftab.launcher-order.v1',JSON.stringify(order))
+   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:[...order,'ql-member']}]))
+  },{themeMode,title,url})
+  await page.goto('/')
+ }
+
+ test('keeps two independent windows local and lets Escape return to the original Finder',async({page,context})=>{
+  await page.setViewportSize({width:1280,height:720})
+  await seed(page,'light')
+  await page.locator('.desktop-icon[data-item-id="ql-parent"]').click()
+  const sub=page.locator('.finder').filter({has:page.locator('[data-finder-id="ql-member"]')})
+  const member=sub.locator('[data-finder-id="ql-member"]')
+  await member.click()
+  const origin=new URL(page.url()).origin
+  const external:string[]=[]
+  await context.route('**/*',route=>{
+   const request=new URL(route.request().url())
+   if(request.origin===origin||!/^https?:$/.test(request.protocol))return route.continue()
+   external.push(request.origin)
+   return route.abort()
+  })
+  await member.press('Space')
+  const first=sub.getByRole('dialog',{name:'快速预览'})
+  await expect(first).toContainText('内部链接')
+  await expect(first).toContainText('主页 / 阅读资料')
+  await page.locator('[data-menu="文件"]').click()
+  await page.getByRole('menuitem',{name:'打开 Finder',exact:true}).click()
+  const root=page.locator('.finder').filter({has:page.locator('[data-finder-id="ql-empty"]')})
+  const empty=root.locator('[data-finder-id="ql-empty"]')
+  await empty.click()
+  await root.getByRole('button',{name:'快速预览'}).click()
+  const second=root.getByRole('dialog',{name:'快速预览'})
+  await expect(second).toContainText('空文件夹')
+  await expect(second).toContainText('0 项')
+  await page.keyboard.press('ArrowRight')
+  await expect(second).toContainText(url)
+  await expect(second).toContainText('资料 · 收藏')
+  await expect(second.locator('iframe,img,[src],[href]')).toHaveCount(0)
+  await expect(first).toContainText('内部链接')
+  await page.keyboard.press('Escape')
+  await expect(second).toHaveCount(0)
+  await expect(empty).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(root.locator('[data-finder-id="ql-url"]')).toBeFocused()
+  await root.getByRole('button',{name:'关闭 Finder'}).click()
+  await expect(first).toBeVisible()
+  await first.press('Escape')
+  await expect(member).toBeFocused()
+  const search=sub.getByRole('textbox',{name:'搜索 Finder'})
+  await search.fill('内部')
+  await search.press('Space')
+  await expect(search).toHaveValue('内部 ')
+  await expect(first).toHaveCount(0)
+  expect(external).toEqual([])
+ })
+
+ for(const [width,height] of [[1440,900],[1280,720],[1024,768],[390,844],[844,390]] as const){
+  for(const theme of ['light','dark']){
+   test('shows grouped icons, list and long local text '+width+'x'+height+' '+theme,async({page},info)=>{
+    await page.setViewportSize({width,height})
+    await seed(page,theme)
+    await page.getByRole('button',{name:'Finder',exact:true}).click()
+    const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
+    const capture=async(name:string)=>info.attach(name,{body:await page.screenshot({animations:'disabled'}),contentType:'image/png'})
+    await finder.getByRole('button',{name:'按类型分组'}).click()
+    await expect(finder.locator('.finder-group')).toHaveText(['文件夹','快捷入口'])
+    await capture('finder-grouped-icons')
+    await finder.getByRole('button',{name:'列表视图'}).click()
+    await finder.getByRole('combobox',{name:'排序入口'}).selectOption('name')
+    await finder.getByRole('button',{name:'降序排列'}).click()
+    await expect(finder.locator('footer')).toContainText('名称↓')
+    const link=finder.locator('[data-finder-id="ql-url"]')
+    await link.click()
+    await capture('finder-grouped-list')
+    await link.press('Space')
+    const card=finder.getByRole('dialog',{name:'快速预览'})
+    await expect(card.locator('strong')).toHaveText(title)
+    await expect(card).toContainText(url)
+    await expect(card).toBeInViewport({ratio:1})
+    expect(await card.locator('[aria-live]').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.clientHeight>0)).toBe(true)
+    await capture('finder-quick-look')
+    await page.keyboard.press('Escape')
+    await expect(card).toHaveCount(0)
+    await expect(link).toBeFocused()
+    await finder.getByRole('button',{name:'详情',exact:true}).click()
+    await expect(finder.locator('.finder-inspector')).toContainText(url)
+   })
+  }
+ }
 })
 test('Spotlight opens and highlights the exact todo instead of only its panel',async({page})=>{
  await page.addInitScript(()=>{
@@ -409,6 +790,7 @@ test('Spotlight opens and highlights the exact todo instead of only its panel',a
  const search=page.getByRole('combobox',{name:'Spotlight 搜索'})
  await search.fill('Unique zephyr')
  await expect(page.getByRole('option',{name:'Unique zephyr task',exact:true,selected:true})).toBeVisible()
+ await expect(page.locator('.spotlight-preview')).toContainText('已完成')
  await search.press('Enter')
  const tool=page.getByRole('dialog',{name:'待办事项',exact:true})
  // The window manager, tool frame and panel load separately on first open.
@@ -620,7 +1002,7 @@ test('desktop chrome uses compact menu clock and coherent Finder Spotlight overv
  await finder.getByRole('button',{name:'关闭 Finder'}).click()
  await page.getByRole('button',{name:'打开 Spotlight'}).click()
  const palette=page.getByRole('dialog',{name:'Spotlight'})
- await expect(palette.getByRole('combobox')).toHaveCSS('font-size','25px')
+ await expect(palette.getByRole('combobox')).toHaveCSS('font-size','22px')
  await expect(palette.locator('header > svg')).toBeVisible()
  await expect(palette.locator('.spotlight-icon').first()).toBeVisible()
  await page.screenshot({path:'test-results/mac38-spotlight.png',animations:'disabled'})
@@ -655,12 +1037,14 @@ test('mac desktop menus and settings navigation use real actions and adapt to co
  await expect(file).toBeFocused()
  await expect(dropdown).toHaveCount(0)
  await file.click()
- await info.attach('mac-menu',{body:await page.screenshot({animations:'disabled'}),contentType:'image/png'})
- await page.screenshot({path:'test-results/mac38-menu.png',animations:'disabled'})
+ await expect(dropdown).toBeVisible()
+ const screenshot=await page.screenshot({path:'test-results/mac38-menu.png',animations:'disabled'})
+ await info.attach('mac-menu',{body:screenshot,contentType:'image/png'})
  await dropdown.getByRole('menuitem',{name:'打开 Finder'}).click()
  const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
  await expect(finder).toBeVisible()
  await finder.getByRole('button',{name:'关闭 Finder'}).click()
+ await expect(finder).toHaveCount(0)
  for(const theme of ['深色','浅色']){
   await page.locator('[data-menu="控制中心"]').click()
   await page.getByRole('menuitem',{name:theme}).click()
@@ -677,11 +1061,99 @@ test('mac desktop menus and settings navigation use real actions and adapt to co
   await expect(nav.getByRole('button',{name:'外观',exact:true})).toHaveAttribute('aria-current','true')
   await page.screenshot({path:info.outputPath('settings-'+theme+'.png'),animations:'disabled'})
   await page.setViewportSize({width:360,height:740})
+  // The settings container query and the shell's resize handler update independently.
+  await expect(page.locator('.mac-shell')).toHaveClass(/\bcompact\b/)
   await expect(nav).toHaveCSS('flex-direction','row')
   await expect(menus.getByRole('button',{name:'更多'})).toBeVisible()
   await panel.getByRole('button',{name:'关闭窗口',exact:true}).click()
+  await expect(panel).toHaveCount(0)
   await page.setViewportSize({width:1440,height:900})
+  await expect(file).toBeVisible()
  }
+})
+
+test('the blank desktop opens wallpaper settings and only sorts names on request', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    if (localStorage.getItem('inftab.home-workspaces.v1')) return
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ hiddenLauncherIds: ['weather'] }))
+    localStorage.setItem('inftab.launcher-order.v1', JSON.stringify(['todos', 'notes', 'calendar']))
+    localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([{
+      id: 'default', name: '主页', itemIds: [],
+      desktop: { version: 1, snap: false, positions: { weather: { x: 17, y: 21 } } },
+    }]))
+  })
+  await page.goto('/')
+  const canvas = page.locator('.desktop-canvas')
+  const openMenu = () => canvas.click({ button: 'right', position: { x: 36, y: 48 } })
+  const read = () => page.evaluate(() => ({
+    positions: JSON.parse(localStorage.getItem('inftab.home-workspaces.v1')!)[0].desktop.positions,
+    order: localStorage.getItem('inftab.launcher-order.v1'),
+  }))
+  const before = await read()
+  await openMenu()
+  await page.getByRole('menuitem', { name: '更换墙纸…' }).click()
+  const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
+  await expect(settings.getByRole('region', { name: '墙纸' })).toBeVisible()
+  await settings.getByRole('button', { name: '关闭窗口', exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  await page.reload()
+  await expect(canvas).toBeVisible()
+  expect(await read()).toEqual(before)
+  const icons = canvas.locator('.desktop-icon')
+  const names = await icons.evaluateAll(nodes => nodes.map(node => ({
+    id: node.getAttribute('data-item-id')!, name: node.querySelector('.desktop-label')!.textContent!,
+  })))
+  expect(names.length).toBeGreaterThan(2)
+  expect(names.map(item => item.id)).not.toContain('weather')
+  const sorted = [...names].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  expect(sorted).not.toEqual(names)
+  await openMenu()
+  await page.getByRole('menuitem', { name: '按名称整理' }).click()
+  await expect.poll(async () => Object.keys((await read()).positions).length).toBe(names.length + 1)
+  const after = await read()
+  expect(after.order).toBe(before.order)
+  expect(after.positions.weather).toEqual({ x: 17, y: 21 })
+  const { width, rows } = await page.locator('.desktop-surface').evaluate(el => ({
+    width: el.clientWidth, rows: Math.floor(el.clientHeight / 96),
+  }))
+  sorted.forEach(({ id }, i) => expect(after.positions[id]).toEqual({
+    x: width - (1 + Math.floor(i / rows)) * 96, y: i % rows * 96,
+  }))
+  expect(await icons.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-item-id')))).toEqual(names.map(item => item.id))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.mac-shell')).toHaveClass(/compact/)
+  await page.reload()
+  await expect(icons).toHaveCount(names.length)
+  expect(await read()).toEqual(after)
+})
+
+test('dismissing a single notification or a group leaves a live storage error actionable', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ homeWidgetIds: ['todo-summary'] }))
+    localStorage.setItem('inftab.todos.v1', JSON.stringify(['甲', '乙'].map((title, i) => ({ id: 't' + i, title, done: false }))))
+    const save = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'inftab.todos.v1') throw new DOMException('Storage quota exceeded', 'QuotaExceededError')
+      save.call(this, key, value)
+    }
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '打开通知中心' }).click()
+  const center = page.getByRole('dialog', { name: '通知中心' })
+  for (const task of ['甲', '乙']) await center.getByRole('checkbox', { name: '完成待办：' + task }).click()
+  const warning = center.getByRole('alert')
+  await expect(warning).toContainText('本地数据未能保存')
+  await center.getByRole('button', { name: '关闭通知，已完成 · 甲' }).click()
+  await expect(center.getByRole('button', { name: '关闭通知中心' })).toBeFocused()
+  await expect(center.locator('.notification-row')).toHaveCount(1)
+  await expect(center.locator('.notification-row')).toContainText('已完成 · 乙')
+  await expect(warning.getByRole('button', { name: '导出备份' })).toBeEnabled()
+  await center.getByRole('button', { name: '清除待办事项通知' }).click()
+  await expect(center.getByText('本次会话暂无通知')).toBeVisible()
+  await expect(warning.getByRole('button', { name: '导出备份' })).toBeEnabled()
+  await center.getByRole('button', { name: '关闭通知中心' }).click()
+  await expect(page.locator('.storage-error-toast')).toContainText('本地数据未能保存')
 })
 
 test('right aligned arrangement is explicit and persists without losing desktop entries',async({page})=>{
@@ -1331,6 +1803,156 @@ test('window snap can be cancelled, dragged out and maximized at the top edge',a
  await expect.poll(()=>finder.boundingBox()).toEqual(restored)
 })
 
+test.describe('green window button and Sequoia tiling',()=>{
+ async function openFinder(page:Page,width=1440,height=900){
+  await page.setViewportSize({width,height})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.goto('/')
+  await page.getByRole('button',{name:'Finder',exact:true}).click()
+  const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
+  await expect(finder).toBeVisible()
+  return finder
+ }
+ async function dragTitle(page:Page,frame:Locator,x:number,y:number){
+  const header=frame.locator('.window-title')
+  // Wait for a stable, hittable title after opening or re-tiling the window.
+  await header.hover()
+  await expect(header.locator('button:hover')).toHaveCount(0)
+  const title=(await header.boundingBox())!
+  const cx=title.x+title.width/2,cy=title.y+title.height/2
+  await page.mouse.down()
+  // Start on the title. Once capture is active the next move can cross the desktop.
+  await page.mouse.move(cx+Math.sign(x-cx)*6,cy)
+  await expect(frame).not.toHaveClass(/\bsnapped\b/)
+  await page.mouse.move(x,y)
+ }
+
+ test('hover, Escape, hold and keyboard placement do not trigger a second action',async({page})=>{
+  const finder=await openFinder(page)
+  const green=finder.locator('.maximize')
+  const menu=finder.getByRole('menu',{name:'窗口布局'})
+  const free=await finder.boundingBox()
+  await green.hover()
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('menuitem')).toHaveCount(8)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(finder).toBeVisible()
+  await page.mouse.down()
+  await expect(menu.getByRole('menuitem',{name:'左半屏'})).toBeFocused()
+  await page.mouse.up()
+  await expect(menu).toBeVisible()
+  await expect(finder).not.toHaveClass(/maximized/)
+  expect(await finder.boundingBox()).toEqual(free)
+  await page.keyboard.press('Escape')
+  await expect(green).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await expect(menu.getByRole('menuitem',{name:'右上角'})).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(menu).toHaveCount(0)
+  await expect(green).toBeFocused()
+  await expect.poll(()=>finder.boundingBox()).toEqual({x:726,y:48,width:702,height:372})
+  await green.press('Shift+F10')
+  await menu.getByRole('menuitem',{name:'还原'}).click()
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+ })
+
+ test('four corner previews exactly match their drops and drag-out restores the free frame',async({page})=>{
+  const finder=await openFinder(page)
+  const free=(await finder.boundingBox())!
+  const preview=page.locator('.window-snap-preview')
+  const storage=()=>page.evaluate(()=>sessionStorage.getItem('inftab.window-geometry.v1'))
+  const saved=await storage()
+  for(const [x,y,left,top] of [[5,5,12,48],[1435,5,726,48],[5,895,12,432],[1435,895,726,432]]){
+   await dragTitle(page,finder,x,y)
+   await expect(preview,`preview at (${x}, ${y})`).toBeVisible()
+   const box=await preview.boundingBox()
+   expect(box).toEqual({x:left,y:top,width:702,height:372})
+   await page.mouse.up()
+   await expect(preview).toHaveCount(0)
+   await expect.poll(()=>finder.boundingBox()).toEqual(box)
+  }
+  expect(await storage()).toBe(saved)
+  const tile=(await finder.boundingBox())!, title=(await finder.locator('.window-title').boundingBox())!
+  await dragTitle(page,finder,free.x+free.width/2,free.y+title.y-tile.y+title.height/2)
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+  await page.mouse.up()
+  await expect(finder).not.toHaveClass(/\b(snapped|maximized)\b/)
+  const handle=finder.locator('.resize-handle')
+  await expect(handle).toBeVisible()
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+
+  // Exercise the restored hit target as well as its presence in the DOM.
+  await handle.hover()
+  const corner=(await handle.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(corner.x+corner.width/2-40,corner.y+corner.height/2-24)
+  await page.mouse.up()
+  await expect.poll(()=>finder.boundingBox()).toEqual({...free,width:free.width-40,height:free.height-24})
+ })
+
+ test('800 × 600 falls back to non-overlapping halves from menu and corner drag',async({page})=>{
+  const finder=await openFinder(page,800,600)
+  const expectedLeft={x:12,y:48,width:382,height:456}
+  await finder.locator('.maximize').press('ArrowDown')
+  const menu=finder.getByRole('menu',{name:'窗口布局'})
+  await expect(menu).toContainText('高度不足')
+  await menu.getByRole('menuitem',{name:'左下角'}).click()
+  await expect(menu).toHaveCount(0)
+  await expect(finder.getByRole('button',{name:'左侧停靠'})).toHaveAttribute('aria-pressed','true')
+  await expect.poll(()=>finder.boundingBox()).toEqual(expectedLeft)
+
+  // Settings mounts its panel lazily. At this size the free frame already
+  // fills the work area, so a successful drag only moves the preview.
+  const settings=await openSystemSettings(page)
+  await expect(settings.locator('.settings-content')).toBeVisible()
+  await expect.poll(()=>settings.boundingBox()).toEqual({x:12,y:48,width:776,height:456})
+  await dragTitle(page,settings,798,4)
+  const preview=page.locator('.window-snap-preview')
+  await expect(preview,'top-right corner falls back to the right half').toBeVisible()
+  const box=await preview.boundingBox()
+  expect(box).toEqual({x:406,y:48,width:382,height:456})
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  await expect(settings.getByRole('button',{name:'右侧停靠'})).toHaveAttribute('aria-pressed','true')
+  await expect.poll(async()=>{
+   const [left,right]=await Promise.all([finder.boundingBox(),settings.boundingBox()])
+   return {left,right,gap:left&&right&&right.x-left.x-left.width}
+  }).toEqual({left:expectedLeft,right:box,gap:12})
+ })
+
+ test('rapid commands, reduced motion and changing Spaces leave no layout menu behind',async({page})=>{
+  await page.addInitScript(()=>{
+   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([
+    {id:'default',name:'主页',itemIds:[]},{id:'work',name:'工作',itemIds:[]},
+   ]))
+  })
+  const finder=await openFinder(page,1280,720)
+  const green=finder.locator('.maximize'), menu=page.locator('.window-layout')
+  for(const action of ['左上角','右下角','填充','还原']){
+   await green.press('ArrowDown')
+   await menu.getByRole('menuitem',{name:action,exact:true}).click()
+   await expect(menu).toHaveCount(0)
+   expect(await finder.evaluate(el=>el.getAnimations().some(a=>a.playState==='running'))).toBe(false)
+  }
+  await green.hover()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('F3')
+  const overview=page.getByRole('dialog',{name:'Mission Control'})
+  await expect(overview).toBeVisible()
+  await expect(menu).toHaveCount(0)
+  await overview.getByRole('button',{name:'切换到 工作',exact:true}).click()
+  await expect(finder).toBeHidden()
+  await page.locator('.mission-control-trigger').click()
+  await overview.getByRole('button',{name:'切换到 主页',exact:true}).click()
+  await expect(finder).toBeVisible()
+  await expect(green).toHaveAttribute('aria-expanded','false')
+  await expect(menu).toHaveCount(0)
+ })
+})
+
 test('window motion remains reversible during rapid minimize and restore',async({page})=>{
  await page.setViewportSize({width:1440,height:1000})
  await page.emulateMedia({reducedMotion:'no-preference'})
@@ -1869,11 +2491,49 @@ test('explicit touch arrangement reorders only the projection and restores norma
   await expect.poll(async()=>{const ids=await order();return ids.indexOf('todos')>ids.indexOf('notes')}).toBe(true)
   await expect.poll(read).toEqual(before)
   await touch.getByRole('button',{name:'完成排布'}).tap()
+  await expect(touch.locator('.desktop-shell')).not.toHaveClass(/touch-arrange/)
   await expect(icon).toHaveCSS('touch-action','pan-y')
   await icon.tap()
   await expect(touch.getByRole('dialog',{name:'待办事项',exact:true})).toBeVisible()
   await cdp.detach()
  }finally{await context.close()}
+})
+
+test('auto-hide gives windows space without moving them on reveal and skips hidden minimize targets',async({page})=>{
+ await page.setViewportSize({width:1440,height:900})
+ await page.emulateMedia({reducedMotion:'no-preference'})
+ await page.addInitScript(()=>localStorage.setItem('inftab.preferences.v1',JSON.stringify({
+  dockItemIds:['todos'],dockAutoHide:true,dockMagnification:false,
+ })))
+ await page.goto('/')
+ const pin=page.locator('.home-dock [data-dock-item-id=todos]')
+ const tool=page.locator('.window-frame[data-panel=todos]')
+ await page.locator('.desktop-icon[data-item-id=todos]').click()
+ await tool.locator('.maximize').click()
+ const bottom=()=>tool.evaluate(el=>Math.round(el.getBoundingClientRect().bottom))
+ await expect.poll(bottom).toBe(852)
+ await expect(pin).not.toBeInViewport()
+ await tool.locator('.minimize').click()
+ await expect(tool).toHaveAttribute('inert','')
+ await expect(tool).not.toHaveClass(/dock-motion/)
+ await expect(tool).toHaveCSS('--window-end-scale','.97')
+ await expect(tool).toHaveCSS('--window-end-x','0px')
+ await expect(tool).toHaveCSS('--window-end-y','0px')
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport({ratio:1})
+ await pin.click()
+ await expect(tool).not.toHaveAttribute('inert','')
+ await expect.poll(bottom).toBe(852)
+ await page.mouse.move(720,150)
+ await expect(pin).not.toBeInViewport()
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport({ratio:1})
+ expect(await bottom()).toBe(852)
+ await page.getByRole('button',{name:'控制中心',exact:true}).click()
+ await page.locator('[data-control=dockAutoHide]').click()
+ await expect.poll(bottom).toBe(804)
+ await page.locator('[data-control=dockAutoHide]').click()
+ await expect.poll(bottom).toBe(852)
 })
 
 test('minimized tool targets its visible Dock entry and can restore immediately',async({page})=>{

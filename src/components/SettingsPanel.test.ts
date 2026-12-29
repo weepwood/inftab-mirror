@@ -48,6 +48,23 @@ describe('SettingsPanel theme preference', () => {
     expect(wrapper.get<HTMLSelectElement>('.compact-appearance select').element.value).toBe('dark')
   })
 
+  it('keeps the selected pane and both appearance controls in sync across external theme changes', async () => {
+    wrapper = mount(SettingsPanel, { props: { preferences: { ...defaultPreferences, themeMode: 'light' } } })
+    await wrapper.get('[data-section=wallpaper]').trigger('click')
+    for (const themeMode of ['dark', 'system', 'light'] as const) {
+      await wrapper.setProps({ preferences: { ...defaultPreferences, themeMode } })
+      expect(wrapper.findAll('.settings-nav-button.active').map(button => button.attributes('data-section'))).toEqual(['wallpaper'])
+      expect(wrapper.get('.settings-nav-button[aria-current=true]').classes()).toContain('active')
+      expect(wrapper.get('[data-group=appearance]').isVisible()).toBe(false)
+      expect(wrapper.get('.appearance-picker input:checked').attributes('value')).toBe(themeMode)
+      expect(wrapper.get<HTMLSelectElement>('.compact-appearance select').element.value).toBe(themeMode)
+    }
+    await wrapper.get('[data-section=appearance]').trigger('click')
+    expect(wrapper.get('[data-section=wallpaper]').classes()).not.toContain('active')
+    expect(wrapper.get('[data-section=appearance]').classes()).toContain('active')
+    expect(wrapper.emitted('update')).toBeUndefined()
+  })
+
   it('switches individual panes without discarding drafts or exposing inactive controls', async () => {
     wrapper = mount(SettingsPanel, { attachTo: document.body, props: { preferences: { ...defaultPreferences } } })
     const search = wrapper.get('[data-section="search"]')
@@ -82,10 +99,13 @@ it.each([
   expect(keys).toMatchObject({
     Spotlight: mod + 'K / ' + shifted + 'P', 查找快捷入口: mod + 'F', 聚焦搜索栏或本地查找: '/',
     Launchpad: 'F4 / ' + shifted + 'L', 'Mission Control': 'F3 / ' + controlUp, 关闭或取消: 'Esc',
+    切换应用: mod === '⌘' ? '窗口菜单 / ⌘Tab' : '窗口或更多菜单', 选择应用: '方向键 / Enter',
+    切换同应用窗口: mod + '`', 'App Exposé': mod === '⌘' ? '⌃↓' : 'Ctrl+↓',
     桌面移动图标: alt + '方向键', 'Launchpad 与 Dock 排序': 'Shift+← / Shift+→', 操作菜单: 'Shift+F10 / 菜单键',
     全选: mod + 'A', 剪切: mod + 'X', 复制: mod + 'C', 粘贴: mod + 'V', 撤销: mod + 'Z', 重做: shifted + 'Z / ' + mod + 'Y',
   })
   expect(pane.text()).not.toContain(mod === '⌘' ? 'Ctrl+' : '⌘')
+  expect(pane.text()).toContain('系统保留键仅在浏览器收到按键时可用')
   expect(wrapper.get('[data-group=search]').text()).toContain(mod + 'K')
   expect(wrapper.emitted('update')).toBeUndefined()
 })

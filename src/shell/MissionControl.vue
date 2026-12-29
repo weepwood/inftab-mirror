@@ -6,7 +6,7 @@ import { trapOverlayTab, isComposingKey } from '../composables/overlayFocus'
 import { navigateMenu } from '../components/menuNavigation'
 import { launcherIcons } from '../components/launcherIcons'
 import { defaultHomeWorkspaceId, maxHomeWorkspaceNameLength, maxHomeWorkspaces, type HomeWorkspace } from '../data/homeWorkspaces'
-import type { WindowView } from '../desktop/windowManager'
+import type { OverviewRequest, WindowView } from '../desktop/windowManager'
 import { appName } from '../plugins/routes'
 import type { LauncherItem } from '../types'
 
@@ -23,6 +23,7 @@ const props = defineProps<{
   activeId: string
   windows: WindowView['windows']
   filteredApp?: boolean
+  step?: OverviewRequest['step']
   items?: LauncherItem[]
   previews?: Record<string, MissionControlPreview[]>
   wallpaper?: string
@@ -59,7 +60,18 @@ const wallpaperStyle = computed(() => {
 })
 
 function focusActive() {
-  const target = root.value?.querySelector<HTMLElement>('.is-active .mission-space-card') ?? root.value?.querySelector<HTMLElement>('[data-mission-close]')
+  // Saving a new Space can close the overview before cancelEdit's next tick.
+  const el = root.value
+  if (!el) return
+  if (props.step !== undefined) {
+    const apps = el.querySelectorAll('button')
+    const start = props.step === -1 ? apps.length - 1 : 0
+    const index = apps.length > 1 && props.windows[start]?.current ? start + props.step : start
+    apps[index]?.focus()
+    return
+  }
+  const active = props.filteredApp ? '.mission-window-card.is-active' : '.is-active .mission-space-card'
+  const target = el.querySelector<HTMLElement>(active) ?? el.querySelector<HTMLElement>(props.filteredApp ? '.mission-window-card' : '[data-mission-close]')
   target?.focus()
 }
 function edit(space?: HomeWorkspace) {
@@ -118,14 +130,23 @@ function openMenu(event: MouseEvent | KeyboardEvent, id: string | number) {
   contextY.value = 'clientY' in event && event.clientY || bounds.bottom
 }
 function cardKeydown(event: KeyboardEvent, id: string | number) {
-  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+  if (isComposingKey(event) || event.defaultPrevented) return
+  const switching = props.step !== undefined
+  if (!switching && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     openMenu(event, id)
     return
   }
-  if (typeof id !== 'string' || event.ctrlKey || event.metaKey || event.altKey) return
-  const cards = [...root.value!.querySelectorAll<HTMLElement>('.mission-space-card')]
+  if (typeof id === 'number' && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault()
+    emit('activate', id)
+    return
+  }
+  const tab = switching && event.key === 'Tab'
+  if (!tab && (event.ctrlKey || event.metaKey || event.altKey)) return
+  const selector = switching ? 'button' : typeof id === 'string' ? '.mission-space-card' : '.mission-window-card'
+  const cards = [...root.value!.querySelectorAll<HTMLElement>(selector)]
   const index = cards.indexOf(event.currentTarget as HTMLElement)
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1
+  const next = tab ? index + (event.shiftKey ? -1 : 1) : event.key === 'Home' ? 0 : event.key === 'End' ? cards.length - 1
     : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? index - 1
     : ['ArrowRight', 'ArrowDown'].includes(event.key) ? index + 1 : undefined
   if (next === undefined) return
@@ -191,7 +212,7 @@ function onKeydown(event: KeyboardEvent) {
     if (menuOpen) dismissMenu()
     else if (editingId.value !== null) cancelEdit()
     else emit('close')
-  } else if (!event.altKey && (event.key === 'F3' || (event.ctrlKey && event.key === 'ArrowUp'))
+  } else if (!event.altKey && (event.key === 'F3' || (event.ctrlKey && (event.key === 'ArrowUp' || props.filteredApp && event.key === 'ArrowDown')))
     && !(event.target instanceof HTMLInputElement)) {
     event.preventDefault()
     if (!event.repeat) emit('close')
@@ -209,7 +230,17 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 </script>
 
 <template>
-  <section ref="root" class="mission-control" :style="wallpaperStyle" role="dialog" aria-modal="true" aria-label="Mission Control" @keydown.stop="onKeydown">
+  <section ref="root" class="mission-control" :style="wallpaperStyle" role="dialog" aria-modal="true"
+    :aria-label="step === undefined ? 'Mission Control' : '应用切换器'" @keydown.stop="onKeydown" @click.self="step !== undefined && emit('close')">
+    <div v-if="step !== undefined" class="app-switcher">
+      <button v-for="w in windows" :key="w.app" :aria-current="w.current || undefined" @click="emit('activate', w.id)"
+        @keydown="cardKeydown($event, w.id)" @keyup="step && $event.key === 'Meta' && !isComposingKey($event) && emit('activate', w.id)">
+        <span class="builtin" :data-action="w.app" aria-hidden="true"><component :is="launcherIcons[w.app] ?? Folder" /></span>
+        <strong>{{ appName(w.panelId) }}</strong>
+        <small>{{ w.hidden ? '已隐藏' : w.minimized ? '已最小化' : w.space }}</small>
+      </button>
+    </div>
+    <template v-else>
     <header class="mission-header">
       <span class="visually-hidden">{{ activeWorkspace?.name ?? '主页' }} · {{ windows.length }} 个窗口</span>
       <strong v-if="filteredApp">{{ appName(windows[0]?.panelId) }} 的窗口</strong>
@@ -259,14 +290,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
     <section class="mission-windows" aria-labelledby="mission-windows-title">
       <h2 id="mission-windows-title" class="visually-hidden">窗口</h2>
       <div v-if="windows.length" class="mission-window-grid">
-        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" @keydown.space.self.prevent="emit('activate', window.id)" :class="{ 'is-active': window.current, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.enter.self.prevent="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
+        <article v-for="window in [...windows].reverse()" :key="window.id" class="mission-window-card" role="button" aria-haspopup="menu" :class="{ 'is-active': window.current, 'is-minimized': window.minimized }" :data-window-id="window.id" :draggable="!compact" tabindex="0" @dragstart="dragWindow($event, window.id)" @click="emit('activate', window.id)" @keydown.self="cardKeydown($event, window.id)" @contextmenu="openMenu($event, window.id)">
           <span class="mission-window-preview" aria-hidden="true">
             <span class="mission-window-titlebar"><i /><i /><i /></span>
             <span class="mission-window-body" :data-preview="window.app">
               <component :is="launcherIcons[window.app] ?? Folder" :size="34" :stroke-width="1.5" />
             </span>
           </span>
-          <span class="mission-window-caption"><strong>{{ window.title }}</strong><small>{{ window.space }} · {{ window.minimized ? '已最小化' : window.current ? '当前窗口' : '打开中' }}</small></span>
+          <span class="mission-window-caption"><strong>{{ window.title }}</strong><small>{{ window.space }} · {{ window.hidden ? '已隐藏' : window.current ? '当前窗口' : window.minimized ? '' : '打开中' }}{{ window.minimized ? ' 已最小化' : '' }}</small></span>
           <button v-if="compact && workspaces.length > 1" type="button" class="mission-window-more" aria-haspopup="menu"
             :aria-label="`移动窗口 ${window.title}`" :aria-expanded="contextWindow === window.id" @click.stop="openMenu($event, window.id)">•••</button>
           <div v-if="contextWindow === window.id" class="mission-context-menu mission-window-menu" role="menu" :aria-label="`移动窗口 ${window.title}`" @keydown="navigateMenu" :style="{ left: contextX + 'px', top: contextY + 'px' }" @pointerdown.stop @click.stop>
@@ -279,14 +310,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
     </section>
     <p v-if="!compact" class="mission-hint"><span v-if="windows.length">将窗口拖到上方的工作区 · </span>按 Esc 退出 Mission Control</p>
     <div class="visually-hidden" aria-live="polite">{{ announcement }}</div>
+    </template>
   </section>
 </template>
 
 <style scoped>
 .mission-control {
-  --mission-blur: clamp(12px, 1.3vw, 22px);
-  --mission-shade: .32;
-  --ring: #65b8ff;
+  --mission-blur: min(clamp(12px, 1.3vw, 22px), var(--mac-blur-limit, 48px));
+  --mission-shade: .56;
   --caption-shadow: 0 1px 3px #000a, 0 1px 10px #0007;
   position: fixed;
   inset: 0;
@@ -298,10 +329,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   overflow: auto;
   overscroll-behavior: contain;
   padding: max(12px, env(safe-area-inset-top)) clamp(14px, 3vw, 56px) max(20px, env(safe-area-inset-bottom));
-  color: white;
-  font: 13px/1.4 var(--mac-font);
+  color: var(--mac-desktop-label-ink);
+  font: var(--mac-size-body)/1.4 var(--mac-font);
 }
-.theme-dark .mission-control { --mission-shade: .46; }
+.theme-dark .mission-control { --mission-shade: .62; }
 
 /* Blur only the wallpaper. Overscan keeps all four edges opaque, even on scroll. */
 .mission-control::before, .mission-control::after {
@@ -323,7 +354,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   background: linear-gradient(#02071155, transparent 35%, transparent 68%, #02071155), rgb(3 8 16 / var(--mission-shade));
 }
 .mission-control button { font: inherit; cursor: pointer; }
-.mission-control :focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.mission-control :focus-visible { outline: 2px solid var(--mac-desktop-label-ink); outline-offset: 3px; }
 .mission-header { display: flex; justify-content: flex-end; gap: 6px; }
 .mission-header strong { align-self: center; margin-right: auto; font-size: var(--mac-size-body); }
 .mission-header button, .mission-space-add, .mission-space-more {
@@ -337,7 +368,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   text-shadow: 0 1px 3px #0007;
   box-shadow: inset 0 0 0 1px #ffffff24;
 }
-.mission-header button { padding: 5px 12px; font-size: 12px; }
+.mission-header button { padding: 5px 12px; font-size: var(--mac-size-label); }
 .mission-control :is(.mission-header button, .mission-space-add, .mission-space-more):is(:hover, :focus-visible) {
   background-color: #080d187a;
   box-shadow: inset 0 0 0 1px #ffffff57;
@@ -362,8 +393,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   overscroll-behavior-inline: contain;
   padding: 10px;
   scroll-padding-inline: 10px;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--mac-ink) 34%, transparent) transparent;
+}
+.mission-control, .mission-space-strip { --mac-scroll-thumb: #ffffff80; }
+.mission-space-card, .mission-window-card { user-select: none; }
+.mission-space-preview, .mission-window-preview {
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--mac-radius-window);
+  box-shadow: 0 0 0 1px var(--mac-glass-edge), var(--mac-menu-shadow);
 }
 .mission-space { position: relative; flex: 0 0 clamp(136px, min(14vw, 23vh), 212px); min-width: 0; }
 .mission-space-card {
@@ -377,34 +414,32 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 .mission-space-preview {
   display: block;
   position: relative;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border-radius: 8px;
   background: #34453f var(--mission-wallpaper, none) center / cover no-repeat;
-  box-shadow: 0 0 0 1px #ffffff66, 0 4px 12px #0005;
 }
 .mission-preview-icon {
   position: absolute;
   width: 5.5%;
   aspect-ratio: 1;
-  border-radius: 24%;
+  border-radius: var(--mac-icon-radius);
+  corner-shape: squircle;
   background-color: #fffe;
   box-shadow: 0 1px 2px #0006, inset 0 0 0 1px #fff4;
 }
-.mission-space.is-active .mission-space-preview {
-  box-shadow: 0 0 0 3px var(--ring), 0 4px 14px #0006;
+.mission-space.is-active .mission-space-preview,
+.mission-window-card:is(.is-active, :hover, :focus-visible) .mission-window-preview {
+  box-shadow: 0 0 0 3px var(--mac-focus), var(--mac-menu-shadow);
 }
 .mission-space-card:focus-visible, .mission-window-card:focus-visible { outline: none; }
 .mission-space-card:focus-visible .mission-space-preview,
 .mission-window-card:focus-visible .mission-window-preview {
-  outline: 2px solid white;
+  outline: 2px solid var(--mac-desktop-label-ink);
   outline-offset: 5px;
 }
 .mission-space-name {
   display: block;
   height: var(--label);
   padding-top: 8px;
-  font-size: 12px;
+  font-size: var(--mac-size-label);
   text-shadow: var(--caption-shadow);
 }
 .mission-space-name strong, .mission-window-caption strong, .mission-window-caption small {
@@ -416,12 +451,12 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 }
 .mission-space-more { position: absolute; top: 5px; right: 5px; width: 25px; height: 25px; }
 .mission-space-add { width: var(--action); height: var(--action); margin-bottom: var(--label); }
-.mission-space-add:disabled { font-size: 11px; cursor: default; }
+.mission-space-add:disabled { font-size: var(--mac-size-caption); cursor: default; }
 .mission-space:has(.mission-context-menu), .mission-window-card:has(.mission-context-menu) { z-index: 5; }
 @media (hover: hover) {
   .mission-space:not(:hover, :focus-within) .mission-space-more { opacity: .55; }
   .mission-space:not(.is-active) .mission-space-card:hover .mission-space-preview {
-    box-shadow: 0 0 0 2px #fffd, 0 4px 14px #0006;
+    box-shadow: 0 0 0 2px var(--mac-desktop-label-ink), var(--mac-menu-shadow);
   }
 }
 
@@ -430,7 +465,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   min-width: 0;
   max-width: 100%;
   padding: 7px 10px;
-  border: 1px solid var(--mac-line);
+  border: 1px solid var(--mac-field-line);
   border-radius: 7px;
   background: var(--mac-window);
   color: var(--mac-ink);
@@ -454,12 +489,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   gap: 8px;
   margin: 6px auto;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--mac-menu);
-  box-shadow: var(--mac-shadow);
+  border-radius: var(--mac-radius-window);
+  border: 1px solid var(--mac-glass-edge);
+  background: var(--mac-sheen, none), var(--mac-menu);
+  box-shadow: var(--mac-menu-shadow);
   color: var(--mac-ink);
 }
-.mission-space-form p { grid-column: 1 / -1; grid-row: 2; margin: 0; color: var(--ui-danger); font-size: 12px; }
+.mission-space-form p { grid-column: 1 / -1; grid-row: 2; margin: 0; color: var(--ui-danger); font-size: var(--mac-size-label); }
 .mission-space-form div { display: flex; gap: 6px; }
 .mission-space-form button {
   border: 1px solid var(--mac-line);
@@ -469,7 +505,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   background: var(--mac-window);
 }
 .mission-space-form button:last-child { background: var(--mac-selection); color: var(--mac-selection-ink); }
-.mission-space-form :focus-visible { outline-color: var(--ui-focus); }
+.mission-space-form :focus-visible, .mission-context-menu :focus-visible { outline-color: var(--mac-focus); }
 
 /* Equal-sized previews, with the last row centered even when it is incomplete. */
 .mission-windows {
@@ -503,28 +539,25 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
 .mission-window-preview {
   display: flex;
   flex-direction: column;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--mac-window) 92%, transparent);
-  box-shadow: 0 0 0 1px #fff4, 0 3px 8px #0002, 0 12px 30px #0004;
+  background: var(--mac-preview);
 }
-.mission-window-card:is(.is-active, :hover, :focus-visible) .mission-window-preview {
-  box-shadow: 0 0 0 3px var(--ring), 0 12px 32px #0006;
+@media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+  .mission-window-card.is-minimized:not(:hover, :focus-visible) .mission-window-preview { opacity: .76; }
 }
-.mission-window-card.is-minimized:not(:hover, :focus-visible) .mission-window-preview { opacity: .68; }
 .mission-window-titlebar {
   display: flex;
   align-items: center;
   gap: 5px;
   height: clamp(20px, 2.8vh, 30px);
   padding-inline: 10px;
-  background: var(--mac-toolbar);
-  border-bottom: 1px solid var(--mac-line);
+  background: var(--mac-inactive);
+  border-bottom: 1px solid var(--mac-separator);
 }
-.mission-window-titlebar i { width: 7px; height: 7px; border-radius: 50%; background: #ff5f57; }
-.mission-window-titlebar i:nth-child(2) { background: #febc2e; }
-.mission-window-titlebar i:nth-child(3) { background: #28c840; }
+.is-active .mission-window-titlebar { background: var(--mac-sheen, none), var(--mac-toolbar); box-shadow: var(--mac-edge); }
+.mission-window-titlebar i { width: 7px; height: 7px; border-radius: 50%; background: var(--mac-traffic-close); }
+.mission-window-titlebar i:nth-child(2) { background: var(--mac-traffic-minimize); }
+.mission-window-titlebar i:nth-child(3) { background: var(--mac-traffic-zoom); }
+.mission-window-card:not(.is-active) .mission-window-titlebar i { background: var(--mac-traffic-muted); }
 .mission-window-body { display: grid; flex: 1; place-items: center; color: var(--mac-muted); }
 .mission-window-body svg { width: clamp(30px, 3.6vw, 54px); height: auto; }
 /* Schematic previews never copy a live window or any of its contents. */
@@ -559,10 +592,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
       align-self: end;
       margin-bottom: 4%;
       z-index: 1;
-      color: var(--mac-selection);
+      color: var(--mac-accent-ink);
       background: var(--mac-window);
       padding: 2%;
-      border-radius: 24%;
+      border-radius: var(--mac-icon-radius);
+      corner-shape: squircle;
       box-shadow: var(--mac-icon-shadow);
     }
     &[data-preview="notes"] svg { color: #c58713; }
@@ -575,14 +609,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   margin-top: 10px;
   text-shadow: var(--caption-shadow);
 }
-.mission-window-caption small { font-size: 11px; opacity: .86; margin-top: 2px; }
+.mission-window-caption small { font-size: var(--mac-size-caption); margin-top: 2px; }
 .mission-empty, .mission-hint {
   margin: 0;
   text-align: center;
   text-shadow: var(--caption-shadow);
 }
-.mission-empty { font-size: 15px; font-weight: 500; }
-.mission-hint { font-size: 12px; color: #fffd; }
+.mission-empty { font-size: var(--mac-size-section); font-weight: 500; }
+.mission-hint { font-size: var(--mac-size-label); }
 
 .mission-context-menu {
   position: fixed;
@@ -592,14 +626,6 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   max-height: calc(100dvh - 8px);
   overflow: auto;
   overflow-wrap: anywhere;
-  padding: 5px;
-  border: 1px solid var(--mac-line);
-  border-radius: var(--mac-radius-menu);
-  background: color-mix(in srgb, var(--mac-menu) 92%, transparent);
-  color: var(--mac-ink);
-  box-shadow: var(--mac-menu-shadow), inset 0 1px 0 var(--mac-menu-edge);
-  backdrop-filter: saturate(170%) blur(24px);
-  font-size: 12px;
   text-align: left;
 }
 .mission-context-menu button {
@@ -615,15 +641,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   color: inherit;
   text-align: left;
 }
-.mission-context-menu .danger { color: var(--ui-danger); }
-.mission-context-menu button:disabled { opacity: .45; cursor: default; }
-.mission-context-menu button:enabled:is(:hover, :focus-visible) {
-  background: var(--mac-selection);
-  color: var(--mac-selection-ink);
-  outline: none;
-}
 .mission-window-menu { min-width: 180px; }
-.mission-window-menu > strong { display: block; margin-bottom: 3px; padding: 5px 8px; border-bottom: 1px solid var(--mac-line); color: var(--mac-muted); font-size: 11px; font-weight: 500; }
+.mission-window-menu > strong { display: block; margin-bottom: 3px; padding: 5px 8px; border-bottom: 1px solid var(--mac-separator); color: var(--mac-muted); font-size: var(--mac-size-caption); font-weight: 500; }
 .mission-window-menu button { justify-content: space-between; }
 .mission-window-menu button span { margin-left: auto; }
 
@@ -669,6 +688,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeContext, 
   .mission-window-card { animation: mission-window-in .22s cubic-bezier(.2,.8,.2,1); }
   @keyframes mission-space-in { from { opacity: 0; transform: translateY(-8px); } }
   @keyframes mission-window-in { from { opacity: 0; transform: scale(1.05); } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mission-control { background: var(--mac-launchpad); }
+  .mission-control::before, .mission-control::after { display: none; }
 }
 @media (forced-colors: active) {
   .mission-control { background: Canvas; color: CanvasText; }

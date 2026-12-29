@@ -7,11 +7,12 @@ import type { WindowView } from '../desktop/windowManager'
 import WindowMenu from './WindowMenu.vue'
 import { primaryModifier, useCompactShell } from './shellState'
 
-const props = defineProps<{ preferences: Preferences; blocked: boolean; launchpad: boolean; view?: WindowView }>()
+const props = defineProps<{ preferences: Preferences; showNamesOverride: boolean | undefined; blocked: boolean; launchpad: boolean; view?: WindowView }>()
 const emit = defineEmits<{ run: [id: string]; activate: [id: number]; update: [patch: Partial<Preferences>] }>()
 const application = computed(() => props.launchpad ? 'Launchpad' : props.view?.name)
 const root = ref<HTMLElement>()
 const active = ref('')
+const about = ref(false)
 const compact = useCompactShell()
 const mod = primaryModifier()
 const menus = {
@@ -20,17 +21,38 @@ const menus = {
   显示: [['launchpad', 'Launchpad', 'F4'], ['find', '查找快捷入口', mod + 'F'], ['spotlight', 'Spotlight', mod + 'K'], ['web', '网页搜索'], ['home', '回到首页']],
   窗口: [['desktop:overview', 'Mission Control', 'F3'], ['desktop:finder', 'Finder']],
 }
-const groups = computed<Record<string, string[][]>>(() => compact.value
-  ? { Inftab: menus.Inftab, 更多: [...menus.文件, ...menus.显示, menus.窗口[0]!] }
-  : menus)
+const groups = computed((): Record<string, string[][]> => {
+  const view = props.view
+  const name = !props.launchpad && view?.name
+  const Inftab = [...menus.Inftab]
+  const 窗口 = compact.value ? [...menus.文件, ...menus.显示, menus.窗口[0]!] : [...menus.窗口]
+  if (view?.apps.length) 窗口.push(['switch', '切换应用…', mod === '⌘' ? '⌘Tab' : ''])
+  if (name) {
+    Inftab.push(['about', '关于 ' + name])
+    if (view.front?.app === 'finder') Inftab.push(['settings:keyboard', 'Finder 快捷键…'])
+    else if (view.front?.app !== 'settings') Inftab.push(['settings:components', name + ' 显示设置…'])
+    Inftab.push(['hide', '隐藏 ' + name], ['quit', '退出 ' + name])
+    窗口.push(['expose', '显示 ' + name + ' 的全部窗口', mod === '⌘' ? '⌃↓' : 'Ctrl+↓'])
+    if (view.next) 窗口.push(['cycle', '切换同应用窗口', mod + '`'])
+    窗口.push(['minimize', '最小化窗口'])
+    if (!compact.value) 窗口.push(['maximize', view.front?.maximized ? '还原窗口' : '最大化窗口'])
+  }
+  return compact.value ? { Inftab, 更多: 窗口 } : { ...menus, Inftab, 窗口 }
+})
 const labels = computed(() => Object.keys(groups.value))
-const switches = { dockMagnification: 'Dock 放大', dockAutoHide: '自动隐藏 Dock', showNames: '图标名称', showClock: '显示时间和日期' }
+const switches = computed(() => ({
+  dockMagnification: ['Dock 放大', compact.value ? 'dock-status' : undefined],
+  dockAutoHide: ['自动隐藏 Dock', 'dock-status'],
+  showNames: ['图标名称（全局）', 'name-status'],
+  showClock: ['显示时间和日期'],
+}))
 function close(restore = false) {
   const previous = active.value
   active.value = ''
   if (restore) root.value?.querySelector<HTMLButtonElement>('[data-menu="' + previous + '"]')?.focus()
 }
 function open(label: string, last = false) {
+  about.value = false
   active.value = label
   void nextTick(() => {
     const items = root.value?.querySelectorAll<HTMLButtonElement>('[role=menuitem]')
@@ -56,6 +78,10 @@ function outside(event: PointerEvent | FocusEvent) {
   if (!(event.target as Element)?.closest('.menu-anchor')) close()
 }
 function run(id: string) {
+  if (id === 'about') {
+    about.value = !about.value
+    return
+  }
   close(true)
   emit('run', id)
 }
@@ -81,11 +107,17 @@ onBeforeUnmount(() => {
           <template v-else>{{ label }}</template>
         </button>
         <div v-if="active === label" class="desktop-dropdown" role="menu" :aria-label="label + '菜单'" @keydown="navigateMenu">
-          <button v-for="[id, title, key] in items" :key="id" role="menuitem" @click="run(id!)">
+          <button v-for="[id, title, key] in items" :key="id" role="menuitem" :aria-expanded="id === 'about' ? about : undefined" @click="run(id!)">
             {{ id === 'launchpad' && launchpad ? '显示桌面' : title }}<kbd v-if="key">{{ key }}</kbd>
           </button>
           <WindowMenu v-if="label === '窗口' || label === '更多'" :windows="view?.windows" @activate="close(true); emit('activate', $event)" />
-          <small v-if="label === 'Inftab'">渝ICP备15002199号-1</small>
+          <small v-if="label === 'Inftab'">
+            <span v-if="about && view?.front" class="app-info" role="status">
+              <strong>{{ application }} · Inftab</strong>
+              {{ view.forApp(view.front.app).length }} 个窗口 · {{ view.front.space }}
+            </span>
+            渝ICP备15002199号-1
+          </small>
         </div>
       </div>
     </nav>
@@ -98,8 +130,21 @@ onBeforeUnmount(() => {
           <button v-for="(title, mode) in { light: '浅色', dark: '深色', system: '自动' }" :key="mode"
             role="menuitem" :aria-pressed="preferences.themeMode === mode" @click="emit('update', {themeMode: mode})">{{ title }}</button>
         </div>
-        <button v-for="(title, key) in switches" :key="key" :data-control="key" role="menuitem" :aria-pressed="preferences[key]"
+        <button v-for="([title, description], key) in switches" :key="key" :data-control="key" role="menuitem"
+          :aria-pressed="preferences[key]" :aria-describedby="description"
           @click="emit('update', { [key]: !preferences[key] })">{{ title }}<i /></button>
+        <small>
+          <span id="name-status">{{ showNamesOverride === undefined
+            ? '当前工作区的图标名称跟随全局设置'
+            : '当前工作区已覆盖，' + (showNamesOverride ? '显示' : '隐藏') + '图标名称' }}</span>
+          <span id="dock-status">{{ compact ? '紧凑模式下暂停 Dock 放大和自动隐藏'
+            : launchpad ? 'Launchpad 中暂停自动隐藏 Dock' : '仅在桌面使用鼠标时自动隐藏 Dock' }}</span>
+        </small>
+        <div class="control-links">
+          <button role="menuitem" @click="run('settings:appearance')">外观设置…</button>
+          <button role="menuitem" @click="run('settings:motion')">Dock 设置…</button>
+          <button role="menuitem" @click="run('layout')">布局与小组件…</button>
+        </div>
       </div>
     </div>
     <slot name="clock" />

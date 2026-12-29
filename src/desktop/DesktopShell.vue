@@ -7,7 +7,7 @@ import { folderParents } from '../data/folderTree'
 import { describeDockDrop, dockPointerTarget, setDockDragData, type DockDropHandler } from '../data/dockDrop'
 import type { HomeWorkspace } from '../data/homeWorkspaces'
 import { useCompactShell, useDockPreview } from '../shell/shellState'
-import { cell, arrangeFromRight, projectGrid, resolvePoints, fitPoint, freshLayout, normalizeLayout, translateGroup, type Point, type DesktopLayout } from './layout'
+import { cell, arrangeDesktop, projectGrid, resolvePoints, fitPoint, freshLayout, normalizeLayout, translateGroup, type Point, type DesktopLayout } from './layout'
 const compact = useCompactShell()
 const dropTarget = useDockPreview()
 const props = defineProps<{items: LauncherItem[]; workspaceId: string; workspaces?: HomeWorkspace[]; layout?: DesktopLayout; pinned?:string[]; dockDrop?:DockDropHandler; blocked?:boolean; showNames?:boolean}>()
@@ -49,10 +49,9 @@ const failedIcons = ref<Record<string,string>>({})
 const fallback = legacyLayout() ?? freshLayout()
 const layout = computed(() => props.layout ?? fallback)
 function update(next: DesktopLayout) { emit('layout', next) }
-function arrangeRight(){
- if(dragging)return
- const positions=arrangeFromRight(visibleItems.value.map(i=>i.id),width.value,surface.value?.clientHeight??height.value)
- update({...layout.value,positions:{...layout.value.positions,...positions}})
+function arrangeRight(byName = false) {
+  if (dragging) return
+  update(arrangeDesktop(layout.value, visibleItems.value, width.value, height.value, byName))
 }
 function legacyLayout() {
   if (props.layout) return
@@ -360,8 +359,20 @@ function outside(event:PointerEvent){
   if(marquee.value&&event.pointerId!==marqueePointer)boxEnd()
 }
 function blur(){cancelDrag();boxEnd();closeMenu()}
+function finishArrange(){blur();touchArrange.value=false}
+// A tap after a drag can end without a synthesized click. Touchend still
+// targets the original button even when the finger has moved off it.
+function finishTouch(event:TouchEvent){
+  if(event.touches.length || event.changedTouches.length!==1)return
+  const point=event.changedTouches[0]!
+  const button=event.currentTarget as HTMLButtonElement
+  if(!button.contains(document.elementFromPoint(point.clientX,point.clientY)))return
+  // Only suppress the compatibility click when removing the button under the finger.
+  if(event.cancelable)event.preventDefault()
+  finishArrange()
+}
 function ancestorScroll(e:Event){if(e.target instanceof Element&&surface.value&&e.target.contains(surface.value))blur()}
-watch([compact,()=>props.blocked],()=>{blur();touchArrange.value=false})
+watch([compact,()=>props.blocked],finishArrange)
 onMounted(()=>{
  window.addEventListener('blur',blur)
  window.addEventListener('keydown',cancelKey,true)
@@ -384,7 +395,7 @@ watch(visibleIds, (ids, previous) => {
 <template>
   <section class="desktop-shell" :class="{'is-moving':moving,'hide-names':showNames===false,'touch-arrange':touchArrange}" aria-label="自由桌面">
     <span class="visually-hidden" role="status">{{ announcement }}</span>
-    <button v-if="touchArrange" type="button" class="finish-arrange" @click="blur();touchArrange=false">完成排布</button>
+    <button v-if="touchArrange" type="button" class="finish-arrange" @touchend="finishTouch" @click="finishArrange">完成排布</button>
     <div ref="surface" tabindex="-1" class="desktop-surface" @click.self="selected=[];closeMenu()" @scroll.passive="cancelDrag();boxEnd();closeMenu()" @mousedown="!press && (pendingPointerContext=false)" @contextmenu.self.prevent="context($event)">
       <div class="desktop-canvas" @dblclick.self="emit('run','launchpad')" @pointerdown="boxStart" @pointermove="boxMove" @pointerup="boxEnd" @pointercancel="boxEnd" @lostpointercapture="boxEnd" @contextmenu.self.prevent="context($event)" :style="{height: renderedHeight+'px'}">
         <button v-if="!visibleItems.length" type="button" class="launcher-empty" tabindex="-1" @click="emit('finder')">桌面为空，打开 Finder</button>
@@ -414,10 +425,16 @@ watch(visibleIds, (ids, previous) => {
       <button role="menuitem" @click="menuAction(()=>emit('run','add'))">新建快捷入口</button>
       <button role="menuitem" @click="menuAction(()=>emit('create'))">新建文件夹</button>
       <button role="menuitem" @click="menuAction(()=>emit('finder'))">打开 Finder</button>
+      <template v-if="!menu.item">
+        <hr />
+        <button role="menuitem" @click="menuAction(()=>emit('run','settings:wallpaper'))">更换墙纸…</button>
+      </template>
       <button role="menuitem" @click="menuAction(()=>emit('run','layout'))">布局与小组件…</button>
       <template v-if="!compact">
+        <hr />
         <button role="menuitem" :aria-pressed="layout.snap" @click="menuAction(()=>update({...layout,snap:!layout.snap}))">网格吸附</button>
         <button role="menuitem" @click="menuAction(arrangeRight)">整理图标</button>
+        <button v-if="!menu.item" role="menuitem" @click="menuAction(()=>arrangeRight(true))">按名称整理</button>
       </template>
       <template v-if="selectedItems.length <= 1 && (menu.item?.shortcut||menu.item?.folder)"><button role="menuitem" @click="editMenuItem()">编辑</button><button role="menuitem" @click="editMenuItem(true)">删除</button></template>
     </div>

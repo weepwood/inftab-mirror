@@ -34,6 +34,57 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('routes wallpaper settings from the blank desktop only and restores focus without saving', async () => {
+  const shell = setup()
+  await shell.get('[data-item-id=a]').trigger('keydown', { key: 'ContextMenu' })
+  expect(shell.get('.desktop-menu').text()).not.toMatch(/更换墙纸|按名称整理/)
+  await shell.get('.desktop-menu').trigger('keydown', { key: 'Escape' })
+  await shell.get('.desktop-canvas').trigger('contextmenu')
+  await shell.findAll('.desktop-menu [role=menuitem]').find(b => b.text() === '更换墙纸…')!.trigger('click')
+  expect(shell.find('.desktop-menu').exists()).toBe(false)
+  expect(document.activeElement).toBe(shell.get('.desktop-surface').element)
+  expect(shell.emitted('run')).toEqual([['settings:wallpaper']])
+  expect(shell.emitted('layout')).toBeUndefined()
+})
+
+it('only arranges visible desktop titles on request, preserving nested positions and launcher order across resize', async () => {
+  let measure!: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback }
+    observe() {}
+    disconnect() {}
+  })
+  const shell = setup()
+  const surface = shell.get('.desktop-surface').element
+  let width = 480
+  Object.defineProperties(surface, { clientWidth: { get: () => width }, clientHeight: { value: 192 } })
+  const child = { ...folder, id: 'child', title: '阿', parentId: folder.id }
+  const positions = { child: { x: 12, y: 14 }, hidden: { x: 71, y: 14 } }
+  await shell.setProps({
+    items: [{ ...folder, folder }, { ...child, folder: child }, { ...link('a'), title: '笔记' }, { ...link('b'), title: '安全' }],
+    layout: { version: 1, snap: false, positions },
+  })
+  measure()
+  await nextTick()
+  expect(shell.find('[data-item-id=child]').exists()).toBe(false)
+  await shell.get('.desktop-canvas').trigger('contextmenu')
+  expect(shell.emitted('layout')).toBeUndefined()
+  await shell.get('.desktop-menu').trigger('keydown', { key: 'End' })
+  expect(document.activeElement?.textContent).toBe('按名称整理')
+  await shell.findAll('.desktop-menu button').find(b => b.text() === '按名称整理')!.trigger('click')
+  const arranged = { version: 1, snap: false, positions: {
+    ...positions, b: { x: 384, y: 0 }, a: { x: 384, y: 96 }, folder: { x: 288, y: 0 },
+  } }
+  expect(shell.emitted('layout')).toEqual([[arranged]])
+  await shell.setProps({ layout: arranged })
+  width = 288
+  measure()
+  await nextTick()
+  expect(shell.emitted('layout')).toHaveLength(1)
+  expect(shell.emitted('order')).toBeUndefined()
+  expect(shell.findAll('.desktop-icon').map(icon => icon.attributes('data-item-id'))).toEqual(['folder', 'a', 'b'])
+})
+
 it('keeps context focus on the invoking icon and excludes built-ins from batch actions', async () => {
   const shell = setup()
   const first = shell.get<HTMLButtonElement>('[data-item-id="a"]')
@@ -329,6 +380,50 @@ it('uses the release half of the Dock target without saving free desktop coordin
   } finally {
     Reflect.deleteProperty(document,'elementFromPoint')
   }
+})
+
+it('finishes touch arrangement on release inside the button even without a synthesized click', async () => {
+  const shell = setup()
+  const icon = shell.get('[data-item-id="a"]')
+  const enter = async () => {
+    await icon.trigger('keydown', {key:'ContextMenu'})
+    await shell.findAll('.desktop-menu button').find(b => b.text() === '触屏排布')!.trigger('click')
+    return shell.get<HTMLButtonElement>('.finish-arrange')
+  }
+  const finish = await enter()
+  const release = async (target: Element, touches: object[] = [], changedTouches = [{clientX:20,clientY:20}]) => {
+    Object.defineProperty(document,'elementFromPoint',{configurable:true,value:()=>target})
+    try {
+      const event = Object.assign(new Event('touchend', {bubbles:true, cancelable:true}), {
+        touches, changedTouches,
+      })
+      shell.get('.finish-arrange').element.dispatchEvent(event)
+      await nextTick()
+      return event.defaultPrevented
+    } finally {
+      Reflect.deleteProperty(document,'elementFromPoint')
+    }
+  }
+  finish.element.focus()
+  expect(await release(icon.element)).toBe(false)
+  expect(document.activeElement).toBe(finish.element)
+  expect(await release(finish.element, [], [{clientX:20,clientY:20},{clientX:24,clientY:20}])).toBe(false)
+  expect(await release(finish.element, [{}])).toBe(false)
+  expect(shell.classes()).toContain('touch-arrange')
+  await finish.trigger('click')
+  expect(shell.classes()).not.toContain('touch-arrange')
+  const button = await enter()
+  const label = document.createElement('span')
+  button.element.appendChild(label)
+  const prevented = await release(label)
+  expect(shell.classes()).not.toContain('touch-arrange')
+  expect(prevented).toBe(true)
+  expect(shell.find('.finish-arrange').exists()).toBe(false)
+  expect(shell.emitted('open')).toBeUndefined()
+  icon.element.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1}))
+  expect(shell.emitted('open')).toHaveLength(1)
+  expect(await release((await enter()).element)).toBe(true)
+  expect(shell.classes()).not.toContain('touch-arrange')
 })
 
 it('separates scrolling, long press and explicit compact reorder from desktop geometry', async () => {

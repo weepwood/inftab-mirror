@@ -7,6 +7,42 @@ test.beforeEach(async ({ page }) => {
 })
 
 for (const viewport of [
+  { width: 1440, height: 900 }, { width: 390, height: 844 },
+  { width: 320, height: 568 }, { width: 844, height: 390 },
+]) {
+  test(`Control Center reports Dock limits and links to the right settings at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.addInitScript(() => {
+      localStorage.setItem('inftab.preferences.v1', JSON.stringify({ dockMagnification: true, dockAutoHide: true }))
+      localStorage.setItem('inftab.home-workspaces.v1', JSON.stringify([
+        { id: 'default', name: '主页', itemIds: [], layout: { showNames: false } },
+      ]))
+    })
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: '控制中心', exact: true })
+    const center = page.getByRole('menu', { name: '控制中心' })
+    const compact = viewport.width <= 780 || viewport.height <= 480
+    await trigger.click()
+    for (const theme of ['浅色', '深色']) {
+      await center.getByRole('menuitem', { name: theme }).click()
+      await expect(center.locator('#name-status')).toHaveText('当前工作区已覆盖，隐藏图标名称')
+      await expect(center.locator('#dock-status')).toContainText(compact ? '紧凑模式下暂停 Dock 放大和自动隐藏' : '桌面使用鼠标')
+      await expect(center.getByRole('menuitem', { name: 'Dock 放大' })).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.locator('.home-dock.magnification-off')).toHaveCount(compact ? 1 : 0)
+      expect(await center.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight)).toBe(true)
+    }
+    await center.getByRole('menuitem', { name: 'Dock 设置…' }).click()
+    const settings = page.getByRole('dialog', { name: '系统设置', exact: true })
+    await expect(center).toHaveCount(0)
+    await expect(settings.getByRole('checkbox', { name: '自动隐藏 Dock' })).toBeChecked()
+    await trigger.click()
+    await center.getByRole('menuitem', { name: '外观设置…' }).click()
+    await expect(settings).toHaveCount(1)
+    await expect(settings.getByRole('region', { name: '外观' })).toBeVisible()
+  })
+}
+
+for (const viewport of [
   { width: 1440, height: 1000 },
   { width: 800, height: 900 },
   { width: 390, height: 844 },

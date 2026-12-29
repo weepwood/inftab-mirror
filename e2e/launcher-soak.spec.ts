@@ -1,6 +1,60 @@
 import { openLaunchpad } from './shell'
 import { test, expect } from '@playwright/test'
 
+test('repeated search arrows cross pages without growing the grid or opening anything', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.addInitScript(() => {
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({ columns: 3, rows: 1, hiddenLauncherIds: ['calculator'] }))
+    localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(Array.from({ length: 80 }, (_, i) => ({
+      id: 'site-' + i, title: '文档 Docs ' + i, url: 'https://example.com/' + i, color: '#467d68', mark: 'D',
+    }))))
+  })
+  await page.goto('/')
+  await openLaunchpad(page)
+  const requests: string[] = []
+  const origin = new URL(page.url()).origin
+  page.on('request', request => {
+    if (new URL(request.url()).origin !== origin) requests.push(request.url())
+  })
+  const input = page.getByRole('searchbox', { name: '搜索 Launchpad' })
+  await input.fill('文档 ＤＯＣＳ')
+  const active = page.locator('.shortcut-page[aria-hidden=false] .shortcut-open[aria-current=true]')
+  await expect(active).toHaveAccessibleName('打开文档 Docs 0')
+  for (const key of ['ArrowDown', 'Enter', 'Escape']) {
+    await input.dispatchEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true })
+  }
+  await expect(input).toHaveValue('文档 ＤＯＣＳ')
+  await expect(active).toHaveAccessibleName('打开文档 Docs 0')
+  const peak = await input.evaluate(async el => {
+    let max = 0
+    for (let i = 0; i < 79; i++) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+      await Promise.resolve()
+      max = Math.max(max, document.querySelectorAll('.shortcut-page').length)
+      const selected = document.querySelectorAll('.shortcut-page[aria-hidden=false] .shortcut-open[aria-current=true]')
+      if (selected.length !== 1 || selected[0]!.id !== el.getAttribute('aria-activedescendant')) throw Error('Lost search selection')
+    }
+    return max
+  })
+  expect(peak).toBeLessThanOrEqual(3)
+  await expect(active).toHaveAccessibleName('打开文档 Docs 79')
+  await expect(input).toBeFocused()
+  await input.press('ArrowUp')
+  await expect(active).toHaveAccessibleName('打开文档 Docs 76')
+  await input.press('Escape')
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('')
+  await expect(active).toHaveCount(0)
+  await input.fill('calculator')
+  await expect(page.getByRole('status').filter({ hasText: '没有匹配的入口' })).toBeVisible()
+  await input.press('Enter')
+  await page.getByRole('button', { name: '清空搜索', exact: true }).click()
+  await expect(input).toBeFocused()
+  await expect(page.locator('.shortcut-page[aria-hidden=false]')).toHaveAttribute('data-page-index', '0')
+  expect(requests).toEqual([])
+})
+
 // Opt-in: no extra minutes in ordinary PR/full release test invocations.
 // The risk-tier workflow enables 120 seconds, manual runs can use 600 seconds.
 test('launcher sustained operation reports DOM retention and idle recovery', async ({ page, context }, testInfo) => {
@@ -12,6 +66,7 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
   await page.goto('/')
   await openLaunchpad(page)
   const grid = page.locator('.shortcut-grid-viewport'), dock = page.locator('.home-dock')
+  const pinOrder = () => dock.locator('[data-dock-item-id]').evaluateAll(items => items.map(item => item.getAttribute('data-dock-item-id')))
   await expect(grid).toBeVisible()
   await expect(dock).toBeVisible()
   const cdp = await context.newCDPSession(page)
@@ -44,6 +99,8 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
     await expect(page.locator('.shortcut-page[aria-hidden="false"]')).toHaveCount(1)
     await expect.poll(() => page.locator('.shortcut-page[aria-hidden="false"]').evaluate(el => Math.abs(el.getBoundingClientRect().left - el.closest('.shortcut-grid-viewport')!.getBoundingClientRect().left))).toBeLessThan(2)
     await expect.poll(() => dock.locator('.home-dock-entry').evaluateAll(els => els.every(el => !(el as HTMLElement).style.transform))).toBe(true)
+    await expect(dock.locator('.dock-drop-before,.dock-drop-after,.dock-remove-hint')).toHaveCount(0)
+    await expect(dock).not.toHaveClass(/dock-dragging/)
     await cdp.send('HeapProfiler.collectGarbage')
     const heap = await cdp.send('Runtime.getHeapUsage')
     const counters = await cdp.send('Memory.getDOMCounters')
@@ -63,8 +120,13 @@ test('launcher sustained operation reports DOM retention and idle recovery', asy
       await item.focus()
       await page.keyboard.press('Shift+ArrowRight')
       await expect(item).toBeFocused()
+      expect(await pinOrder()).toEqual(['notes','weather','calendar'])
+      // Reverse twice while the previous spring is still moving.
+      await page.keyboard.press('Shift+ArrowLeft')
+      await page.keyboard.press('Shift+ArrowRight')
       await page.keyboard.press('Shift+ArrowLeft')
       await expect(item).toBeFocused()
+      expect(await pinOrder()).toEqual(['weather','notes','calendar'])
       const idle = await checkpoint()
       expect(input.turns).toBeGreaterThan(0)
       expect(input.peakPages).toBeLessThanOrEqual(3)

@@ -22,7 +22,7 @@ import type { HomeWidgetId, HomeWidgetSize, LauncherItem, Shortcut, ShortcutFold
 
 import { compactShell, dockPreview, hasWindowSession, initialSurface, type Surface } from './shellState'
 import type { NotificationGroups } from './NotificationCenter.vue'
-import type { DesktopWindow, WindowApp, WindowRequest, WindowView } from '../desktop/windowManager'
+import type { DesktopWindow, OverviewRequest, WindowAction, WindowApp, WindowRequest, WindowView } from '../desktop/windowManager'
 
 const lazyHome = (loader: Parameters<typeof lazyPluginComponent>[0], name: string, retry = false) => lazyPluginComponent(loader, '正在加载' + name + '…', name + (retry ? '暂时无法加载，请重试。' : '暂时无法加载。'))
 
@@ -34,7 +34,7 @@ const ClockWidget = lazyHome(() => import('../components/ClockWidget.vue'), '时
 const DesktopWindows = lazyHome(() => import('../desktop/DesktopWindows.vue'), '桌面窗口', true)
 const windowRequest = shallowRef<WindowRequest>()
 let windowSequence = 0
-const overviewRequest = shallowRef<{ app?: WindowApp }>()
+const overviewRequest = shallowRef<OverviewRequest>()
 const overviewOpen = ref(false)
 const restoreWindows = hasWindowSession()
 const running = shallowRef<WindowView>()
@@ -91,11 +91,12 @@ const widgetColumn = ref<HTMLElement>()
 const alertColumn = ref<HTMLElement>()
 // Session history is deliberately separate from live, actionable save errors.
 const notifications = reactive<NotificationGroups>(new Map())
+let notificationId = 0
 function notify(panel: PanelId, text: string, targetId?: string) {
   const messages = notifications.get(panel) ?? []
   const time = new Date().toTimeString().slice(0, 5)
   notifications.delete(panel)
-  notifications.set(panel, [{ text, targetId, time }, ...messages.slice(0, 2)])
+  notifications.set(panel, [{ id: ++notificationId, text, targetId, time }, ...messages.slice(0, 2)])
 }
 function toggleTodo(id: string) {
   workspace.toggleTodo(id)
@@ -110,9 +111,11 @@ function closeNotifications() {
   notificationsOpen.value = false
   void nextTick(() => notificationTrigger.value?.focus())
 }
-function clearNotifications(id?: PanelId) {
-  if (id) notifications.delete(id)
-  else notifications.clear()
+function clearNotifications(panel?: PanelId, id?: number) {
+  if (!panel) return notifications.clear()
+  const remaining = id === undefined ? undefined : notifications.get(panel)?.filter(message => message.id !== id)
+  if (remaining?.length) notifications.set(panel, remaining)
+  else notifications.delete(panel)
 }
 const pendingBackup = shallowRef<import('../data/backup').WorkspaceBackup>()
 const layoutEditorOpen = ref(false)
@@ -415,8 +418,8 @@ function setRecoveryPending(pending: boolean) {
 function activateWindow(id: number) {
   requestWindow({ workspaceId: activeHomeWorkspaceId.value, windowId: id })
 }
-function quitApplication(quit: WindowApp) {
-  requestWindow({ workspaceId: activeHomeWorkspaceId.value, quit })
+function windowAction(action: WindowAction, app = running.value?.front?.app) {
+  requestWindow({ workspaceId: activeHomeWorkspaceId.value, action, app })
 }
 async function desktopMutation(action: import('../desktop/ownership').DesktopMutation) {
   try {
@@ -624,11 +627,11 @@ async function applyHomeLayout(draft: LayoutEditorDraft) {
   return error
 }
 
-function requestOverview(app?: WindowApp) {
+function requestOverview(app?: WindowApp, step?: OverviewRequest['step']) {
   showDesktop()
   // DesktopWindows rejects requests while the leaving Launchpad keeps it inert.
-  if (launchpadPresent.value) pendingOverview = { app }
-  else overviewRequest.value = { app }
+  if (launchpadPresent.value) pendingOverview = { app, step }
+  else overviewRequest.value = { app, step }
 }
 function showDesktop() {
   notificationsOpen.value = false
@@ -672,7 +675,12 @@ async function runCommand(id: string) {
   } else if (id === 'desktop:finder') openFinder()
   else if (id === 'desktop:folder') openFolderEditor()
   else if (id === 'desktop:overview') requestOverview()
+  else if (id === 'switch') requestOverview(undefined, 0)
+  else if (id === 'expose') requestOverview(running.value?.front?.app)
+  else if (id === 'cycle' && running.value?.next) activateWindow(running.value.next.id)
+  else if (id === 'hide' || id === 'quit' || id === 'minimize' || id === 'maximize') windowAction(id)
   else if (id === 'launchpad') toggleLaunchpad()
+  else if (id.startsWith('settings:')) openPanel('settings', id.slice(9))
   else if (id.startsWith('panel:')) openPanel(id.slice(6) as PanelId)
   else if (id.startsWith('record:')) {
     const [, kind, recordId] = /^record:(workspace|note|todo):(.+)$/s.exec(id) ?? []
@@ -689,8 +697,23 @@ async function runCommand(id: string) {
   }
 }
 
+// Capture only delivered application shortcuts, before a grid consumes Ctrl+Down.
+function handleAppKey(event: KeyboardEvent) {
+  const view = running.value
+  if (!view?.apps.length || desktopBlocked.value || overviewOpen.value || event.defaultPrevented ||
+    isComposingKey(event) || event.altKey || !(event.metaKey || event.ctrlKey)) return
+  const target = event.target instanceof Element ? event.target : document.activeElement
+  if (target?.closest('input, textarea, select, [contenteditable], [role=textbox], [role=menu], [role=listbox], .finder-look')) return
+  if (event.metaKey && !event.ctrlKey && event.key === 'Tab') requestOverview(undefined, event.shiftKey ? -1 : 1)
+  else if (!event.shiftKey && event.key === '`' && view.next) activateWindow(view.next.id)
+  else if (!event.shiftKey && event.ctrlKey && !event.metaKey && event.key === 'ArrowDown' && view.front) requestOverview(view.front.app)
+  else return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (event.defaultPrevented || isComposingKey(event) || confirmPresent.value || recoveryPending.value) return
+  if (event.defaultPrevented || isComposingKey(event) || overviewOpen.value || confirmPresent.value || recoveryPending.value) return
   if (event.key === 'Escape') {
     if (notificationsOpen.value) closeNotifications()
     else if (layoutEditorOpen.value) layoutEditorOpen.value = false
@@ -804,6 +827,7 @@ onMounted(() => {
   if (window.indexedDB) historyTimer = setTimeout(() => { void import('../data/backupHistory').then(module => {
     if (!historyDisposed) return module.captureDailyHistory(() => historyDisposed ? undefined : createBackup())
   }).catch(() => undefined) }, 2000)
+  window.addEventListener('keydown', handleAppKey, true)
   window.addEventListener('keydown', handleKeydown)
   document.addEventListener('pointerdown',dismissSearchOutside,true)
   window.addEventListener('resize', updateViewport)
@@ -827,6 +851,7 @@ onBeforeUnmount(() => {
   if (historyTimer !== undefined) clearTimeout(historyTimer)
   applyCustomTheme(document.documentElement)
   delete document.documentElement.dataset.themePalette
+  window.removeEventListener('keydown', handleAppKey, true)
   window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('pointerdown',dismissSearchOutside,true)
   window.removeEventListener('resize', updateViewport)
@@ -851,7 +876,8 @@ onBeforeUnmount(() => {
     <a class="skip-link" :inert="overlayOpen || overviewOpen || undefined" href="#main-content">跳到快捷入口</a>
     <h1 class="visually-hidden">Infinity 新标签页</h1>
     <div class="background-shade"></div>
-    <MenuBar v-if="!minimalMode" :view="running" @activate="activateWindow" :preferences="preferences" :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
+    <MenuBar v-if="!minimalMode" :view="running" @activate="activateWindow" :preferences="preferences" :show-names-override="activeHomeWorkspace.layout?.showNames"
+      :blocked="overlayOpen || overviewOpen" :launchpad="launchpadOpen" @run="runCommand" @update="updatePreferences">
       <button type="button" class="home-workspace-trigger mission-control-trigger" :aria-label="`打开 Mission Control，当前：${activeHomeWorkspace.name}`" :aria-expanded="overviewOpen" aria-haspopup="dialog" title="Mission Control (F3)" @click="runCommand('desktop:overview')"><span>{{ activeHomeWorkspace.name }}</span></button>
       <template #clock>
         <button ref="notificationTrigger" class="notification-trigger" :class="{ 'has-notices': notifications.size }"
@@ -926,7 +952,7 @@ onBeforeUnmount(() => {
     <HomeDock v-if="!minimalMode" :blocked="overlayOpen || overviewOpen" :items="homeDockItems" :launcher-by-id="launcherById" :view="running" :launched="launched" :pinned="preferences.dockItemIds" :launchpad="launchpadOpen"
       :magnification-enabled="!compact && preferences.dockMagnification" :icon-size="preferences.dockFollowLauncherSize ? launchpadPreferences.iconSize : preferences.dockIconSize"
       :icon-gap="preferences.dockIconGap" :dark-theme="effectiveTheme === 'dark'" :auto-hide="preferences.dockAutoHide"
-      :folder-items="dockFolderItems" :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" @overview="requestOverview" @quit="quitApplication" />
+      :folder-items="dockFolderItems" :dock-drop="dockLauncherItem" @open="desktopOpen" @remove="toggleDockItem" @run="runCommand" @activate="activateWindow" @overview="requestOverview" @hide="windowAction('hide', $event)" @show="windowAction('show', $event)" @quit="windowAction('quit', $event)" />
     <Teleport :to="alertColumn" :disabled="!alertColumn">
       <DesktopRecovery :operation-error="finderOperationError" :mutate="desktopMutation" @dismiss-error="finderOperationError=''"
         @pending="setRecoveryPending" @error="storageError=$event" @backup="downloadBackup" />
@@ -939,11 +965,10 @@ onBeforeUnmount(() => {
 
     <dialog v-if="notificationsOpen" class="notification-center" aria-label="通知中心"
       @vue:mounted="showModal($event.el)" @keydown="handleOverlayKeydown" @cancel.prevent="closeNotifications" @click.self="closeNotifications">
-      <NotificationCenter :timer="focusTimer" :groups="notifications" @open="openPanel" @close="closeNotifications" @clear="clearNotifications">
+      <NotificationCenter :timer="focusTimer" :groups="notifications" :pinned="!!preferences.homeWidgetIds.length"
+        @open="openPanel" @close="closeNotifications" @clear="clearNotifications">
         <template #alerts><div ref="alertColumn" class="notification-alerts" /></template>
         <div ref="widgetColumn" />
-        <button v-if="!preferences.homeWidgetIds.length" class="notification-widgets"
-          @click="openPanel('settings', 'components')">添加小组件</button>
       </NotificationCenter>
     </dialog>
 

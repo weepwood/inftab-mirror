@@ -978,7 +978,8 @@ select { background-color: var(--ui-field); color: var(--ui-text); }
 :root[data-custom-theme] .shortcut-editor { --editor-control-border: var(--ui-border); --editor-focus: var(--ui-accent-text); --editor-action-fill: var(--ui-accent); border-radius: var(--ui-radius-dialog); }
 
 .home-dock-item:active .home-dock-icon { filter: brightness(.85); }
-.home-dock.dock-auto-hide { transition: transform 240ms cubic-bezier(.22,.75,.25,1); }
+.home-dock.dock-auto-hide { transition: transform 210ms cubic-bezier(.22,.75,.25,1) var(--dock-wait, 60ms); }
+.home-dock.dock-auto-hide:is(:focus-within,.dock-menu-open,.dock-dragging) { --dock-wait: 0ms; }
 @media (prefers-reduced-motion: reduce) { .home-dock.dock-auto-hide, .home-dock-icon { transition: none; } }
 
 

@@ -1,13 +1,16 @@
 import { maxDockItems } from '../types'
 
-export type DockDropStatus = 'pinned' | 'reordered' | 'unchanged' | 'capacity'
+// Undefined appends. Removal must be explicit and cannot collide with a launcher ID.
+export const unpinDockItem = Symbol()
+export type DockTarget = string | typeof unpinDockItem
+export type DockDropStatus = 'pinned' | 'reordered' | 'removed' | 'unchanged' | 'capacity'
 
 export interface DockDropResult {
   status: DockDropStatus
   dockItemIds: string[]
 }
 
-export type DockDropHandler = (sourceId: string, targetId?: string, after?: boolean) => DockDropResult
+export type DockDropHandler = (sourceId: string, targetId?: DockTarget, after?: boolean) => DockDropResult
 
 /** Native drag payload shared by the desktop, Finder and Dock surfaces. */
 export const dockDragMime = 'application/x-inftab-dock'
@@ -37,6 +40,16 @@ export function dockPointerTarget(hit: Element | null, clientX: number) {
   return { id: target?.dataset.dockItemId, after: !!bounds?.width && clientX > bounds.left + bounds.width / 2 }
 }
 
+// Only a live pin and bare desktop in the same shell form a removal target.
+// System and transient buttons have no dockItemId, even when their IDs match a pin.
+export function dockRelease(source: HTMLElement | undefined, hit: EventTarget | null) {
+  if (!source || !hit) return 'cancelled'
+  if (!source.isConnected || !source.dataset.dockItemId || !(hit instanceof Element)
+    || !hit.matches('.desktop-canvas,.desktop-surface') || hit.closest('[inert],.concealed')
+    || hit.closest('.mac-shell') !== source.closest('.mac-shell')) return 'invalid'
+  return 'remove'
+}
+
 export function readDockDragId(dataTransfer: DataTransfer | null | undefined): string | undefined {
   if (!dataTransfer) return
   const direct = dataTransfer.getData(dockDragMime).trim()
@@ -53,14 +66,18 @@ export function readDockDragId(dataTransfer: DataTransfer | null | undefined): s
 }
 
 export function describeDockDrop(title: string, result: DockDropResult) {
+  if (result.status === 'removed') return `已从 Dock 移除${title}。`
   if (result.status === 'capacity') return `Dock 最多固定 ${maxDockItems} 个入口。`
   if (result.status === 'pinned') return `已将${title}固定到 Dock。`
   if (result.status === 'reordered') return `已调整${title}在 Dock 中的位置。`
   return `已保持${title}在 Dock 中的原顺序。`
 }
 
-export function applyDockDrop(currentIds: readonly string[], sourceId: string, targetId?: string, after = false, limit = maxDockItems): DockDropResult {
+export function applyDockDrop(currentIds: readonly string[], sourceId: string, targetId?: DockTarget, after = false, limit = maxDockItems): DockDropResult {
   const alreadyDocked = currentIds.includes(sourceId)
+  if (targetId === unpinDockItem) {
+    return { status: alreadyDocked ? 'removed' : 'unchanged', dockItemIds: currentIds.filter(id => id !== sourceId) }
+  }
   if (!alreadyDocked && currentIds.length >= limit) return { status: 'capacity', dockItemIds: [...currentIds] }
   if (alreadyDocked && sourceId === targetId) return { status: 'unchanged', dockItemIds: [...currentIds] }
 
