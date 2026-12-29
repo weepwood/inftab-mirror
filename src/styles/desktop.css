@@ -248,6 +248,73 @@
 .mac-shell .wallpaper-option:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
 @media(forced-colors:active){.mac-shell .wallpaper-option.selected{border-color:Highlight}.mac-shell .wallpaper-option span{background:Canvas;color:CanvasText}}
 
+/* Window layouts stay inside the frame, including a 280 × 240 tile. */
+.window-layout {
+  position: absolute;
+  z-index: 5;
+  top: 32px;
+  left: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  width: 224px;
+  border: 1px solid var(--mac-glass-edge);
+  background: var(--mac-sheen, none), var(--mac-menu);
+  box-shadow: var(--mac-menu-shadow);
+  backdrop-filter: var(--mac-menu-filter, none);
+}
+.window-layout button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  height: 34px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: var(--mac-radius-menu-item);
+  cursor: pointer;
+}
+.window-layout button[aria-current] { background: var(--mac-selection-soft); color: var(--mac-accent-ink); }
+.window-layout button::before {
+  content: "";
+  width: 22px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid;
+  border-radius: 4px;
+  background: linear-gradient(currentColor 0 0) left top / 47% 100% no-repeat content-box;
+  padding: 2px;
+}
+.window-layout [data-layout*="-"]::before { background-size: 47% 45%; }
+.window-layout [data-layout$="right"]::before { background-position-x: right; }
+.window-layout [data-layout^="bottom"]::before { background-position-y: bottom; }
+.window-layout [data-layout="fill"]::before { background-size: 100% 100%; }
+.window-layout [data-layout="restore"]::before { background-size: 70% 70%; background-position: center; }
+.window-layout small {
+  grid-column: 1 / -1;
+  padding: 4px;
+  color: var(--mac-muted);
+  text-align: center;
+  font-size: var(--mac-size-caption);
+  border-top: 1px solid var(--mac-separator);
+}
+.window-layout:has(small) [data-layout*="-"]::before { background-size: 47% 100%; }
+.window-snap-preview {
+  position: fixed;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px solid var(--mac-focus);
+  border-radius: var(--mac-radius-window);
+  background: color-mix(in srgb, var(--mac-selection) 16%, transparent);
+  box-shadow: inset 0 0 0 1px #fff8, 0 0 0 1px #0002;
+}
+@media (forced-colors: active) {
+  .window-layout button[aria-current], .window-layout button:hover { outline: 1px solid Highlight; }
+  .window-snap-preview { border-color: Highlight; background: transparent; }
+}
+
 /* Keep opaque content behind text. Only the active toolbar needs a blur pass.
    Settings shares one larger pane with its sidebar instead. */
 .mac-shell .window-frame.tool-window:not([data-panel="settings"]) { background: transparent; }

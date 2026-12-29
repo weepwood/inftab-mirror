@@ -1,5 +1,5 @@
 import { openSystemSettings, openLaunchpad } from './shell'
-import {test,expect,type Page} from '@playwright/test'
+import {test,expect,type Locator,type Page} from '@playwright/test'
 
 // Minimized Finder windows have their own Dock buttons, named after the
 // current location. The permanent Finder button activates the latest window.
@@ -1413,6 +1413,156 @@ test('window snap can be cancelled, dragged out and maximized at the top edge',a
  await dockWindow(page,'主页').click()
  await expect(finder).toBeVisible()
  await expect.poll(()=>finder.boundingBox()).toEqual(restored)
+})
+
+test.describe('green window button and Sequoia tiling',()=>{
+ async function openFinder(page:Page,width=1440,height=900){
+  await page.setViewportSize({width,height})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.goto('/')
+  await page.getByRole('button',{name:'Finder',exact:true}).click()
+  const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
+  await expect(finder).toBeVisible()
+  return finder
+ }
+ async function dragTitle(page:Page,frame:Locator,x:number,y:number){
+  const header=frame.locator('.window-title')
+  // Wait for a stable, hittable title after opening or re-tiling the window.
+  await header.hover()
+  await expect(header.locator('button:hover')).toHaveCount(0)
+  const title=(await header.boundingBox())!
+  const cx=title.x+title.width/2,cy=title.y+title.height/2
+  await page.mouse.down()
+  // Start on the title. Once capture is active the next move can cross the desktop.
+  await page.mouse.move(cx+Math.sign(x-cx)*6,cy)
+  await expect(frame).not.toHaveClass(/\bsnapped\b/)
+  await page.mouse.move(x,y)
+ }
+
+ test('hover, Escape, hold and keyboard placement do not trigger a second action',async({page})=>{
+  const finder=await openFinder(page)
+  const green=finder.locator('.maximize')
+  const menu=finder.getByRole('menu',{name:'窗口布局'})
+  const free=await finder.boundingBox()
+  await green.hover()
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole('menuitem')).toHaveCount(8)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(finder).toBeVisible()
+  await page.mouse.down()
+  await expect(menu.getByRole('menuitem',{name:'左半屏'})).toBeFocused()
+  await page.mouse.up()
+  await expect(menu).toBeVisible()
+  await expect(finder).not.toHaveClass(/maximized/)
+  expect(await finder.boundingBox()).toEqual(free)
+  await page.keyboard.press('Escape')
+  await expect(green).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await expect(menu.getByRole('menuitem',{name:'右上角'})).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(menu).toHaveCount(0)
+  await expect(green).toBeFocused()
+  await expect.poll(()=>finder.boundingBox()).toEqual({x:726,y:48,width:702,height:372})
+  await green.press('Shift+F10')
+  await menu.getByRole('menuitem',{name:'还原'}).click()
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+ })
+
+ test('four corner previews exactly match their drops and drag-out restores the free frame',async({page})=>{
+  const finder=await openFinder(page)
+  const free=(await finder.boundingBox())!
+  const preview=page.locator('.window-snap-preview')
+  const storage=()=>page.evaluate(()=>sessionStorage.getItem('inftab.window-geometry.v1'))
+  const saved=await storage()
+  for(const [x,y,left,top] of [[5,5,12,48],[1435,5,726,48],[5,895,12,432],[1435,895,726,432]]){
+   await dragTitle(page,finder,x,y)
+   await expect(preview,`preview at (${x}, ${y})`).toBeVisible()
+   const box=await preview.boundingBox()
+   expect(box).toEqual({x:left,y:top,width:702,height:372})
+   await page.mouse.up()
+   await expect(preview).toHaveCount(0)
+   await expect.poll(()=>finder.boundingBox()).toEqual(box)
+  }
+  expect(await storage()).toBe(saved)
+  const tile=(await finder.boundingBox())!, title=(await finder.locator('.window-title').boundingBox())!
+  await dragTitle(page,finder,free.x+free.width/2,free.y+title.y-tile.y+title.height/2)
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+  await page.mouse.up()
+  await expect(finder).not.toHaveClass(/\b(snapped|maximized)\b/)
+  const handle=finder.locator('.resize-handle')
+  await expect(handle).toBeVisible()
+  await expect.poll(()=>finder.boundingBox()).toEqual(free)
+
+  // Exercise the restored hit target as well as its presence in the DOM.
+  await handle.hover()
+  const corner=(await handle.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(corner.x+corner.width/2-40,corner.y+corner.height/2-24)
+  await page.mouse.up()
+  await expect.poll(()=>finder.boundingBox()).toEqual({...free,width:free.width-40,height:free.height-24})
+ })
+
+ test('800 × 600 falls back to non-overlapping halves from menu and corner drag',async({page})=>{
+  const finder=await openFinder(page,800,600)
+  const expectedLeft={x:12,y:48,width:382,height:456}
+  await finder.locator('.maximize').press('ArrowDown')
+  const menu=finder.getByRole('menu',{name:'窗口布局'})
+  await expect(menu).toContainText('高度不足')
+  await menu.getByRole('menuitem',{name:'左下角'}).click()
+  await expect(menu).toHaveCount(0)
+  await expect(finder.getByRole('button',{name:'左侧停靠'})).toHaveAttribute('aria-pressed','true')
+  await expect.poll(()=>finder.boundingBox()).toEqual(expectedLeft)
+
+  // Settings mounts its panel lazily. At this size the free frame already
+  // fills the work area, so a successful drag only moves the preview.
+  const settings=await openSystemSettings(page)
+  await expect(settings.locator('.settings-content')).toBeVisible()
+  await expect.poll(()=>settings.boundingBox()).toEqual({x:12,y:48,width:776,height:456})
+  await dragTitle(page,settings,798,4)
+  const preview=page.locator('.window-snap-preview')
+  await expect(preview,'top-right corner falls back to the right half').toBeVisible()
+  const box=await preview.boundingBox()
+  expect(box).toEqual({x:406,y:48,width:382,height:456})
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  await expect(settings.getByRole('button',{name:'右侧停靠'})).toHaveAttribute('aria-pressed','true')
+  await expect.poll(async()=>{
+   const [left,right]=await Promise.all([finder.boundingBox(),settings.boundingBox()])
+   return {left,right,gap:left&&right&&right.x-left.x-left.width}
+  }).toEqual({left:expectedLeft,right:box,gap:12})
+ })
+
+ test('rapid commands, reduced motion and changing Spaces leave no layout menu behind',async({page})=>{
+  await page.addInitScript(()=>{
+   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([
+    {id:'default',name:'主页',itemIds:[]},{id:'work',name:'工作',itemIds:[]},
+   ]))
+  })
+  const finder=await openFinder(page,1280,720)
+  const green=finder.locator('.maximize'), menu=page.locator('.window-layout')
+  for(const action of ['左上角','右下角','填充','还原']){
+   await green.press('ArrowDown')
+   await menu.getByRole('menuitem',{name:action,exact:true}).click()
+   await expect(menu).toHaveCount(0)
+   expect(await finder.evaluate(el=>el.getAnimations().some(a=>a.playState==='running'))).toBe(false)
+  }
+  await green.hover()
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('F3')
+  const overview=page.getByRole('dialog',{name:'Mission Control'})
+  await expect(overview).toBeVisible()
+  await expect(menu).toHaveCount(0)
+  await overview.getByRole('button',{name:'切换到 工作',exact:true}).click()
+  await expect(finder).toBeHidden()
+  await page.locator('.mission-control-trigger').click()
+  await overview.getByRole('button',{name:'切换到 主页',exact:true}).click()
+  await expect(finder).toBeVisible()
+  await expect(green).toHaveAttribute('aria-expanded','false')
+  await expect(menu).toHaveCount(0)
+ })
 })
 
 test('window motion remains reversible during rapid minimize and restore',async({page})=>{

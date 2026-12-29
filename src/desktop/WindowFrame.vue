@@ -2,17 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PanelLeft, PanelRight } from '@lucide/vue'
 import { useCompactShell } from '../shell/shellState'
-import { fitWindow, dockWindow, resizeEdges, resizeWindow, readGeometry, saveGeometry, type WindowGeometry, type WindowSnap, type ResizeEdges } from './windowGeometry'
-const props=defineProps<{kind:'finder'|'tool'; title:string; description?:string; label:string; geometryKey:string; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; dark?:boolean; hidden?:boolean}>()
-const emit=defineEmits<{activate:[];close:[];minimize:[];maximize:[];keydown:[event:KeyboardEvent]}>()
+import { navigateMenu } from '../components/menuNavigation'
+import { canQuarter, fitSnap, snapAtEdge, fitWindow, dockWindow, resizeEdges, resizeWindow, readGeometry, saveGeometry, type WindowGeometry, type WindowSnap, type ResizeEdges } from './windowGeometry'
+const props=defineProps<{kind:'finder'|'tool'; title:string; description?:string; label:string; geometryKey:string; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; dark?:boolean; hidden?:boolean; blocked?:boolean}>()
+const emit=defineEmits<{activate:[];close:[];minimize:[];minimizeApp:[];maximize:[];keydown:[event:KeyboardEvent]}>()
 const compact = useCompactShell()
 const concealed = computed(() => props.minimized || props.hidden || (compact.value && !props.active))
-const root=ref<HTMLElement>(),snap=ref<WindowSnap>(null)
+type Layout = WindowSnap | 'fill' | 'zoom'
+const root=ref<HTMLElement>(),snap=ref<WindowSnap|'zoom'>(null)
 const panelId = props.kind === 'tool' ? props.geometryKey.slice(5) : undefined
 const size = panelId === 'settings' ? {width: 840, height: 640}
   : props.kind === 'finder' ? {width: 850, height: 570} : {width: 640, height: 530}
 const preferred=ref<WindowGeometry>({x:12,y:64,...size})
-const preview=ref<WindowSnap|'top'>(null)
+const preview=ref<WindowSnap|'fill'>(null)
 // fitWindow already reserves 48px below the window. Use the actual space
 // left above the Dock, including the compact layout and safe area.
 function windowViewport() {
@@ -22,9 +24,21 @@ function windowViewport() {
 const viewport=ref(windowViewport())
 const dragFromMax=ref(false)
 const isMaximized=computed(()=>props.maximized&&!dragFromMax.value)
-const fitted=computed(()=>isMaximized.value?fitWindow({x:12,y:48,width:viewport.value.w-24,height:viewport.value.h-96},viewport.value.w,viewport.value.h):snap.value?dockWindow(snap.value,viewport.value.w,viewport.value.h):fitWindow(preferred.value,viewport.value.w,viewport.value.h))
-const previewStyle=computed(()=>{const {w,h}=viewport.value;const g=preview.value==='top'?fitWindow({x:12,y:48,width:w-24,height:h-96},w,h):dockWindow(preview.value??'left',w,h);return {left:g.x+'px',top:g.y+'px',width:g.width+'px',height:g.height+'px',zIndex:props.layer}})
-const style=computed(()=>compact.value ? {zIndex:props.layer} : ({left:fitted.value.x+'px',top:fitted.value.y+'px',width:fitted.value.width+'px',height:fitted.value.height+'px',zIndex:props.layer}))
+function available(target:Layout) {
+ return target && target!=='zoom' && target!=='fill' ? fitSnap(target,viewport.value.w,viewport.value.h) : target
+}
+const layout=computed(()=>isMaximized.value?'fill':available(snap.value))
+const quarters=computed(()=>canQuarter(viewport.value.w,viewport.value.h))
+function bounds(target:Layout) {
+ const {w,h}=viewport.value
+ if(target==='zoom')return fitWindow({...size,x:(w-size.width)/2,y:(h-size.height)/2},w,h)
+ return target?dockWindow(target,w,h):fitWindow(preferred.value,w,h)
+}
+const fitted=computed(()=>bounds(layout.value))
+function frameStyle({x,y,width,height}:WindowGeometry,zIndex=props.layer){
+ return {left:x+'px',top:y+'px',width:width+'px',height:height+'px',zIndex}
+}
+const style=computed(()=>compact.value ? {zIndex:props.layer} : frameStyle(fitted.value))
 interface Gesture {
  id: number
  owner: HTMLElement
@@ -32,7 +46,7 @@ interface Gesture {
  y: number
  edges?: ResizeEdges
  original: WindowGeometry
- snap: WindowSnap
+ snap: WindowSnap|'zoom'
  base?: WindowGeometry
 }
 let gesture: Gesture | undefined
@@ -116,7 +130,7 @@ function move(e: PointerEvent) {
   preferred.value = resizeWindow(g.base,{left:dx,right:dx,top:dy,bottom:dy},g.edges,w,h)
  } else {
   preferred.value = fitWindow({...g.base, x:g.base.x+dx, y:g.base.y+dy},w,h)
-  preview.value = w>=600 ? (e.clientY<=44 ? 'top' : e.clientX<=20 ? 'left' : e.clientX>=w-20 ? 'right' : null) : null
+  preview.value = snapAtEdge(e.clientX,e.clientY,w,h)
  }
 }
 function finish(e: PointerEvent) {
@@ -126,11 +140,10 @@ function finish(e: PointerEvent) {
  if (preview.value) {
   animateGeometry()
   preferred.value = g.original
-  snap.value = preview.value === 'top' ? null : preview.value
  } else {
   try { saveGeometry(props.geometryKey,preferred.value,sessionStorage) } catch { /* denied storage */ }
  }
- if ((preview.value === 'top') !== props.maximized) emit('maximize')
+ setLayout(preview.value)
  release(g)
 }
 function release(g: Gesture) {
@@ -141,6 +154,7 @@ function release(g: Gesture) {
  if (g.owner.hasPointerCapture?.(g.id)) g.owner.releasePointerCapture(g.id)
 }
 function cancel() {
+ closeLayout()
  if (!gesture) return
  preferred.value = gesture.original
  snap.value = gesture.snap
@@ -150,12 +164,80 @@ function escapeGesture(e: KeyboardEvent) {
  if (e.key !== 'Escape' || e.isComposing) return
  e.preventDefault()
  e.stopPropagation()
+ if(menu.value?.contains(document.activeElement))green.value?.focus()
  cancel()
 }
-function toggleSnap(side:Exclude<WindowSnap,null>){cancel();animateGeometry();if(props.maximized)emit('maximize');snap.value=snap.value===side?null:side}
-function maximize(){cancel();animateGeometry();snap.value=null;emit('maximize')}
+function setLayout(target:Layout) {
+ snap.value=target==='fill'?null:target
+ if((target==='fill')!==props.maximized)emit('maximize')
+}
+let beforeZoom:Layout=null
+function choose(target:Layout) {
+ if(menu.value)green.value?.focus()
+ cancel()
+ animateGeometry()
+ const current=layout.value
+ target=available(target)
+ if(target==='zoom'&&current!=='zoom')beforeZoom=current
+ if(target===current)target=target==='zoom'?beforeZoom:null
+ setLayout(target)
+}
+
+const layouts = { left:'左半屏', right:'右半屏', 'top-left':'左上角', 'top-right':'右上角',
+ 'bottom-left':'左下角', 'bottom-right':'右下角', fill:'填充', restore:'还原' }
+const green=ref<HTMLButtonElement>(), menu=ref<HTMLElement>(), menuOpen=ref(false)
+let timer:number, held=false
+function stopTimer(){clearTimeout(timer)}
+function outside(e:Event) {
+ if(e.target!==green.value&&!menu.value?.contains(e.target as Node))closeLayout()
+}
+function closeLayout(){
+ stopTimer()
+ if(!menuOpen.value)return
+ menuOpen.value=false
+ window.removeEventListener('keydown',escapeGesture,true)
+ window.removeEventListener('pointerdown',outside,true)
+ window.removeEventListener('focusin',outside,true)
+}
+function openLayout(focus:boolean,last=false){
+ stopTimer()
+ if(gesture||compact.value||concealed.value||props.blocked||root.value?.closest('[inert]'))return
+ menuOpen.value=true
+ window.addEventListener('keydown',escapeGesture,true)
+ window.addEventListener('pointerdown',outside,true)
+ window.addEventListener('focusin',outside,true)
+ if(focus)void nextTick(()=>menu.value?.querySelector<HTMLElement>(last?'button:last-of-type':'button')?.focus())
+}
+function schedule(e:PointerEvent){
+ const press=e.type==='pointerdown'
+ if(press ? e.button!==0||!e.isPrimary : e.buttons||e.pointerType==='touch')return
+ stopTimer()
+ if(press)held=false
+ timer=window.setTimeout(()=>{
+  if(press)held=true
+  openLayout(press)
+ },350)
+}
+function leave(){
+ stopTimer()
+ if(menuOpen.value&&!menu.value?.contains(document.activeElement))timer=window.setTimeout(closeLayout,180)
+}
+function greenClick(e:MouseEvent) {
+ // Only consume the click synthesized by a completed hold, even if Esc closed the menu.
+ if(held){held=false;return}
+ choose(e.altKey?'zoom':'fill')
+}
+function greenKey(e:KeyboardEvent) {
+ if(e.isComposing)return
+ if(e.key==='Enter'||e.key===' ')held=false
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){
+  e.preventDefault()
+  e.stopPropagation()
+  openLayout(true,e.key==='ArrowUp')
+ }
+}
 function titleDoubleClick(e:MouseEvent){
- if(!compact.value && !dragged && !(e.target as Element)?.closest('button'))maximize()
+ if(!compact.value && !dragged && !(e.target as Element)?.closest('button'))choose('fill')
 }
 function handleKey(e:KeyboardEvent){
  emit('keydown',e)
@@ -169,6 +251,7 @@ onMounted(()=>{
  window.addEventListener('resize',onResize);window.addEventListener('blur',cancel)
 })
 watch(compact, onResize, { flush: 'post' })
+watch(()=>props.blocked,blocked=>{if(blocked)cancel()})
 function focusFrame(){
  const frame=root.value
  if(props.active&&!concealed.value&&frame&&!frame.closest('[inert]')&&!frame.contains(document.activeElement))frame.focus({preventScroll:true})
@@ -179,23 +262,36 @@ function finishEnter(){
  // the shell. Retry at visibility, without taking focus from a control.
  if(document.activeElement===document.body||document.activeElement?.id==='main-content')focusFrame()
 }
-watch(()=>props.active&&!concealed.value,active=>{
- if(active)void nextTick(focusFrame)
+watch([()=>props.active,concealed],([active,hidden])=>{
+ if(active&&!hidden)void nextTick(focusFrame)
  else{stopMotion();cancel()}
 },{immediate:true})
 onBeforeUnmount(()=>{stopMotion();cancel();window.removeEventListener('resize',onResize);window.removeEventListener('blur',cancel)})
 </script>
 <template>
- <div v-if="preview" class="window-snap-preview" aria-hidden="true" :style="previewStyle"/>
+ <div v-if="preview" class="window-snap-preview" aria-hidden="true" :style="frameStyle(bounds(preview),layer+1)"/>
  <Transition name="mac-window" appear @before-enter="dockTransition" @before-leave="dockTransition" @after-enter="finishEnter">
  <section v-show="!concealed" ref="root" class="window-frame" :data-panel="panelId" :class="[kind==='finder'?'finder':'tool-window',{active,maximized:isMaximized,dark,snapped:!!snap}]" :style="style" role="dialog" :aria-label="label" :aria-hidden="concealed || undefined" :inert="concealed || undefined" tabindex="-1"
   @pointerdown.capture="($event.isPrimary || !$event.pointerType) && emit('activate')" @focusin="emit('activate')" @keydown="handleKey"
   @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish">
   <header @pointerdown="begin($event)" @dblclick="titleDoubleClick" class="window-title" :class="kind==='finder'?'finder-title':'tool-title'">
-   <div class="traffic"><button type="button" :aria-label="kind==='finder'?'关闭 Finder':'关闭窗口'" class="close" @click="emit('close')"/><button type="button" :aria-label="kind==='finder'?'最小化 Finder':'最小化窗口'" class="minimize" @click="emit('minimize')"/><button v-if="!compact" type="button" :aria-label="(maximized?'还原':'最大化')+(kind==='finder'?' Finder':'窗口')" class="maximize" @click="maximize"/></div>
+   <div class="traffic">
+    <button type="button" :aria-label="kind==='finder'?'关闭 Finder':'关闭窗口'" class="close" @click="emit('close')"/>
+    <button type="button" :aria-label="kind==='finder'?'最小化 Finder':'最小化窗口'" class="minimize" @click="!compact && $event.altKey ? emit('minimizeApp') : emit('minimize')"/>
+    <button v-if="!compact" ref="green" type="button" :aria-label="(maximized?'还原':'最大化')+(kind==='finder'?' Finder':'窗口')" class="maximize"
+     aria-haspopup="menu" :aria-expanded="menuOpen" aria-keyshortcuts="ArrowDown ArrowUp Shift+F10"
+     @pointerenter="schedule" @pointerdown="schedule" @pointerup="stopTimer" @pointerleave="leave" @pointercancel="closeLayout"
+     @keydown="greenKey" @contextmenu.prevent @click="greenClick"/>
+   </div>
    <strong>{{title}}</strong><span v-if="panelId !== 'settings'" class="window-description">{{description}}</span>
-   <div v-if="!compact" class="snap-controls"><button type="button" aria-label="左侧停靠" :aria-pressed="snap==='left'" @click="toggleSnap('left')"><PanelLeft :size="15"/></button><button type="button" aria-label="右侧停靠" :aria-pressed="snap==='right'" @click="toggleSnap('right')"><PanelRight :size="15"/></button></div>
+   <div v-if="!compact" class="snap-controls"><button type="button" aria-label="左侧停靠" :aria-pressed="layout==='left'" @click="choose('left')"><PanelLeft :size="15"/></button><button type="button" aria-label="右侧停靠" :aria-pressed="layout==='right'" @click="choose('right')"><PanelRight :size="15"/></button></div>
   </header>
+  <div v-if="menuOpen" ref="menu" class="window-layout" role="menu" aria-label="窗口布局"
+   @pointerenter="stopTimer" @pointerleave="leave" @keydown.tab="closeLayout" @keydown="navigateMenu($event,2)">
+   <button v-for="(label,target) in layouts" :key="target" type="button" role="menuitem" tabindex="-1"
+    :data-layout="target" :aria-current="layout===target||undefined" @click="choose(target==='restore'?null:target)">{{ label }}</button>
+   <small v-if="!quarters">高度不足，四角改用左右半屏</small>
+  </div>
   <slot/>
   <template v-if="!compact&&!maximized&&!snap"><span v-for="(edges,edge) in resizeEdges" :key="edge" :class="'resize-'+edge" class="window-resize-edge" aria-hidden="true" @pointerdown="begin($event,edges)" @mousedown.prevent/></template>
  </section>
@@ -252,11 +348,12 @@ onBeforeUnmount(()=>{stopMotion();cancel();window.removeEventListener('resize',o
 }
 .snap-controls button:hover, .snap-controls button[aria-pressed=true] { background: var(--mac-selection-soft); color: var(--mac-accent-ink); }
 .window-title button:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: 2px; }
-.window-snap-preview { position: fixed; pointer-events: none; border: 2px solid var(--mac-focus); background: var(--mac-selection-soft); opacity: .6; border-radius: var(--mac-radius-window); }
 .window-resize-edge{position:absolute;z-index:3;touch-action:none;user-select:none;-webkit-user-select:none}
 .resize-n,.resize-s{height:5px;left:14px;right:14px;cursor:ns-resize}.resize-n{top:0}.resize-s{bottom:0}
 .resize-w,.resize-e{width:5px;top:14px;bottom:14px;cursor:ew-resize}.resize-w{left:0}.resize-e{right:0}
-.resize-nw,.resize-ne,.resize-sw{width:14px;height:14px}.resize-nw{top:0;left:0;cursor:nwse-resize}.resize-ne{top:0;right:0;cursor:nesw-resize}.resize-sw{bottom:0;left:0;cursor:nesw-resize}
+.resize-nw,.resize-ne,.resize-sw,.resize-handle{width:14px;height:14px}
+.resize-nw{top:0;left:0;cursor:nwse-resize}.resize-ne{top:0;right:0;cursor:nesw-resize}
+.resize-sw{bottom:0;left:0;cursor:nesw-resize}.resize-handle{bottom:0;right:0;cursor:nwse-resize}
 .compact .window-frame {
  inset: calc(var(--bar-height) + 4px) max(5px, env(safe-area-inset-right)) var(--dock-clearance) max(5px, env(safe-area-inset-left));
  border-radius: 14px;

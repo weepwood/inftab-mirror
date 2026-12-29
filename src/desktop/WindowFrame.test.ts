@@ -3,6 +3,8 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { compactShell } from '../shell/shellState'
+import type { PanelPluginContext } from '../plugins/registry'
+import DesktopWindows from './DesktopWindows.vue'
 import WindowFrame from './WindowFrame.vue'
 import { readGeometry, saveGeometry } from './windowGeometry'
 
@@ -10,28 +12,36 @@ const key = 'finder:test:'
 const free = {x:200, y:180, width:640, height:480}
 let wrapper: VueWrapper
 
-async function setup(maximized = false, active = true) {
+function rect(element: HTMLElement) {
+  const {left,top,width,height} = element.style
+  return {x:parseFloat(left), y:parseFloat(top), width:parseFloat(width), height:parseFloat(height)}
+}
+
+async function setup({maximized = false, active = true, settings = false, initial = free} = {}) {
   vi.stubGlobal('innerWidth', 1440)
   vi.stubGlobal('innerHeight', 960)
-  saveGeometry(key, free, sessionStorage)
+  if (!settings) saveGeometry(key, initial, sessionStorage)
   const write = vi.spyOn(Storage.prototype, 'setItem')
   const compact = ref(false)
   wrapper = mount(WindowFrame, {
     attachTo: document.body,
     props: {
-      kind:'finder', title:'主页', label:'Finder', geometryKey:key, cascade:0, layer:1,
+      ...(settings
+        ? {kind:'tool' as const, title:'系统设置', label:'系统设置', geometryKey:'tool:settings'}
+        : {kind:'finder' as const, title:'主页', label:'Finder', geometryKey:key}),
+      cascade:0, layer:1,
       active, minimized:false, maximized,
       onActivate: () => { if (!active) void wrapper.setProps({active:true}) },
     },
     global: { provide: { [compactShell]: compact } },
   })
   await nextTick()
+  // A native pointerdown reaches Vue's capture handler before the button. The
+  // event must be newer than the listeners attached during the frozen mount.
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(1)
   const frame = wrapper.get<HTMLElement>('.window-frame')
   const title = wrapper.get('.window-title')
-  const geometry = () => {
-    const {left,top,width,height} = frame.element.style
-    return {x:parseFloat(left), y:parseFloat(top), width:parseFloat(width), height:parseFloat(height)}
-  }
+  const geometry = () => rect(frame.element)
 
   // jsdom dispatches PointerEvents, but does not implement native pointer capture.
   const captured = new Map<number, Element>()
@@ -55,14 +65,307 @@ async function setup(maximized = false, active = true) {
     target.dispatchEvent(event)
     await nextTick()
   }
-  return {frame, title, compact, geometry, pointer, capture, captured, release, write}
+  async function dragTitle(x:number, y:number) {
+    const start = geometry()
+    const clientX = start.x + start.width/2, clientY = start.y + (settings ? 24 : 21)
+    await pointer('pointerdown', {clientX, clientY})
+    expect(captured.get(7)).toBe(title.element)
+    // Replay the original eight moves, including the large first step off the title.
+    for (let i=1; i<=8; i++) {
+      await pointer('pointermove', {clientX:clientX+(x-clientX)*i/8, clientY:clientY+(y-clientY)*i/8})
+    }
+  }
+  return {frame, title, compact, geometry, pointer, dragTitle, capture, captured, release, write}
 }
 
 afterEach(() => {
   wrapper?.unmount()
   sessionStorage.clear()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+const menuItem = (name: string) => wrapper.get<HTMLButtonElement>('[data-layout="'+name+'"]')
+async function openLayout(key = 'ArrowDown') {
+  await wrapper.get('.maximize').trigger('keydown',{key})
+  await nextTick()
+  return wrapper.get('[role=menu]')
+}
+
+it('cancels a short hover, preserves focus on hover and keeps the menu open across the button gap', async () => {
+  vi.useFakeTimers()
+  const {pointer,frame} = await setup()
+  const green = wrapper.get('.maximize')
+  await pointer('pointerenter',{},green.element)
+  await vi.advanceTimersByTimeAsync(349)
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  await pointer('pointerleave',{},green.element)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(green.attributes('aria-expanded')).toBe('false')
+  await pointer('pointerenter',{},green.element)
+  await vi.advanceTimersByTimeAsync(350)
+  expect(green.attributes('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(frame.element)
+  await pointer('pointerleave',{},green.element)
+  await vi.advanceTimersByTimeAsync(60)
+  const menu = wrapper.get('[role=menu]')
+  await pointer('pointerenter',{},menu.element)
+  await vi.advanceTimersByTimeAsync(350)
+  expect(menu.findAll('[role=menuitem]')).toHaveLength(8)
+  await pointer('pointerleave',{},menu.element)
+  await vi.advanceTimersByTimeAsync(350)
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  expect(wrapper.emitted('maximize')).toBeUndefined()
+})
+
+it('restarts the hold delay on press and executes an ordinary click only once', async () => {
+  vi.useFakeTimers()
+  const {pointer} = await setup()
+  const green = wrapper.get('.maximize')
+  await pointer('pointerenter',{},green.element)
+  await vi.advanceTimersByTimeAsync(340)
+  await pointer('pointerdown',{},green.element)
+  await vi.advanceTimersByTimeAsync(50)
+  await pointer('pointerup',{},green.element)
+  await green.trigger('click')
+  await vi.advanceTimersByTimeAsync(500)
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  expect(wrapper.emitted('maximize')).toEqual([[]])
+})
+
+it.each(['mouse','touch','pen'])('suppresses the trailing %s hold click without swallowing the next press', async pointerType => {
+  vi.useFakeTimers()
+  const {pointer} = await setup()
+  const green = wrapper.get('.maximize')
+  await pointer('pointerdown',{pointerType},green.element)
+  await vi.advanceTimersByTimeAsync(350)
+  expect(document.activeElement).toBe(menuItem('left').element)
+  await pointer('pointerup',{pointerType},green.element)
+  await green.trigger('click')
+  expect(wrapper.emitted('maximize')).toBeUndefined()
+  expect(green.attributes('aria-expanded')).toBe('true')
+  await menuItem('left').trigger('keydown',{key:'Escape'})
+  expect(document.activeElement).toBe(green.element)
+  expect(wrapper.emitted('close')).toBeUndefined()
+  await pointer('pointerdown',{pointerType},green.element)
+  await pointer('pointerup',{pointerType},green.element)
+  await green.trigger('click')
+  expect(wrapper.emitted('maximize')).toEqual([[]])
+})
+
+it('discards a cancelled press and consumes a delayed click even if Escape came before release', async () => {
+  vi.useFakeTimers()
+  const {pointer} = await setup()
+  const green = wrapper.get('.maximize')
+  await pointer('pointerdown',{},green.element)
+  await pointer('pointercancel',{},green.element)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  await pointer('pointerdown',{},green.element)
+  await vi.advanceTimersByTimeAsync(350)
+  await menuItem('left').trigger('keydown',{key:'Escape'})
+  await pointer('pointerup',{},green.element)
+  await green.trigger('click')
+  expect(wrapper.emitted('maximize')).toBeUndefined()
+  expect(wrapper.emitted('close')).toBeUndefined()
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+})
+
+it('navigates a two-column layout, toggles the selected corner and explicitly restores free bounds', async () => {
+  const {geometry,write} = await setup()
+  const menu = await openLayout()
+  expect(document.activeElement).toBe(menuItem('left').element)
+  await menu.trigger('keydown',{key:'ArrowRight'})
+  await menu.trigger('keydown',{key:'ArrowDown'})
+  expect(document.activeElement).toBe(menuItem('top-right').element)
+  await menuItem('top-right').trigger('click')
+  expect(geometry()).toEqual({x:726,y:48,width:702,height:426})
+  expect(document.activeElement).toBe(wrapper.get('.maximize').element)
+  expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  await openLayout()
+  expect(menuItem('top-right').attributes('aria-current')).toBe('true')
+  await menuItem('top-right').trigger('click')
+  expect(geometry()).toEqual(free)
+  await openLayout()
+  await menuItem('bottom-left').trigger('click')
+  expect(geometry()).toEqual({x:12,y:486,width:702,height:426})
+  await openLayout('ArrowUp')
+  expect(document.activeElement).toBe(menuItem('restore').element)
+  await menuItem('restore').trigger('click')
+  expect(geometry()).toEqual(free)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('uses the same fill and restore commands from the menu and the title bar', async () => {
+  const {geometry,write} = await setup()
+  await openLayout()
+  await menuItem('fill').trigger('click')
+  expect(wrapper.emitted('maximize')).toEqual([[]])
+  await wrapper.setProps({maximized:true})
+  expect(geometry()).toEqual({x:12,y:48,width:1416,height:864})
+  await openLayout()
+  await menuItem('restore').trigger('click')
+  expect(wrapper.emitted('maximize')).toEqual([[],[]])
+  await wrapper.setProps({maximized:false})
+  expect(geometry()).toEqual(free)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('Option zoom uses the Finder preferred size and preserves both free and tiled positions', async () => {
+  const {geometry,write} = await setup()
+  const zoom = () => wrapper.get('.maximize').trigger('click',{altKey:true})
+  await zoom()
+  expect(geometry()).toEqual({x:295,y:195,width:850,height:570})
+  await zoom()
+  expect(geometry()).toEqual(free)
+  await openLayout()
+  await menuItem('bottom-right').trigger('click')
+  const tile=geometry()
+  await zoom()
+  expect(geometry().width).toBe(850)
+  await zoom()
+  expect(geometry()).toEqual(tile)
+  expect(wrapper.emitted('maximize')).toBeUndefined()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('closes layouts and cancels delayed openings on blur, outside press, Space change and compact mode', async () => {
+  vi.useFakeTimers()
+  const {compact,pointer} = await setup()
+  const green = wrapper.get('.maximize')
+  await openLayout()
+  window.dispatchEvent(new Event('blur'))
+  await nextTick()
+  expect(green.attributes('aria-expanded')).toBe('false')
+  await openLayout()
+  await pointer('pointerdown',{},document.body)
+  expect(green.attributes('aria-expanded')).toBe('false')
+  for (const prop of ['hidden','blocked','minimized'] as const) {
+    await openLayout()
+    await wrapper.setProps({[prop]:true})
+    expect(wrapper.find('[role=menu]').exists()).toBe(false)
+    await wrapper.setProps({[prop]:false})
+    await pointer('pointerenter',{},green.element)
+    await wrapper.setProps({[prop]:true})
+    await wrapper.setProps({[prop]:false})
+    await vi.advanceTimersByTimeAsync(500)
+    expect(wrapper.find('[role=menu]').exists()).toBe(false)
+  }
+  await openLayout()
+  compact.value=true
+  await nextTick()
+  expect(wrapper.find('.maximize,.window-layout,.snap-controls').exists()).toBe(false)
+  await wrapper.get('.minimize').trigger('click',{altKey:true})
+  expect(wrapper.emitted('minimize')).toEqual([[]])
+  expect(wrapper.emitted('minimizeApp')).toBeUndefined()
+})
+
+function resizeDesktop(width:number, height:number) {
+  vi.stubGlobal('innerWidth',width)
+  vi.stubGlobal('innerHeight',height)
+  const layer=document.createElement('div')
+  layer.className='desktop-layer'
+  vi.spyOn(layer,'getBoundingClientRect').mockReturnValue(new DOMRect(0,0,width,height-96))
+  document.body.append(layer)
+  try {
+    window.dispatchEvent(new Event('resize'))
+  } finally { layer.remove() }
+}
+
+it('previews and drops all four corners in sequence, then drags out to the exact starting frame', async () => {
+  const initial={x:313,y:80,width:850,height:570}
+  const {frame,dragTitle,pointer,geometry,captured,write}=await setup({initial})
+  resizeDesktop(1440,900)
+  for (const [x,y,left,top] of [[5,5,12,48],[1435,5,726,48],[5,895,12,432],[1435,895,726,432]]) {
+    await dragTitle(x,y)
+    const preview=rect(wrapper.get<HTMLElement>('.window-snap-preview').element)
+    expect(preview).toEqual({x:left,y:top,width:702,height:372})
+    await pointer('pointerup',{clientX:x,clientY:y})
+    expect(captured.size).toBe(0)
+    expect(wrapper.find('.window-snap-preview').exists()).toBe(false)
+    expect(geometry()).toEqual(preview)
+    expect(frame.classes('snapped')).toBe(true)
+    expect(frame.findAll('.window-resize-edge')).toHaveLength(0)
+    expect(write).not.toHaveBeenCalled()
+  }
+  await dragTitle(738,101)
+  expect(geometry()).toEqual(initial)
+  await pointer('pointerup',{clientX:738,clientY:101})
+  expect(geometry()).toEqual(initial)
+  expect(frame.classes('snapped')).toBe(false)
+  expect(frame.findAll('.window-resize-edge')).toHaveLength(8)
+  expect(frame.find('.resize-handle').exists()).toBe(true)
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it('uses the actual desktop bottom for both corner previews and the 800 × 600 menu fallback', async () => {
+  const {pointer,geometry,write} = await setup()
+  resizeDesktop(800,600)
+  const menu=await openLayout()
+  expect(menu.text()).toContain('高度不足')
+  await menuItem('bottom-left').trigger('click')
+  expect(geometry()).toEqual({x:12,y:48,width:382,height:456})
+  expect(wrapper.get('[aria-label="左侧停靠"]').attributes('aria-pressed')).toBe('true')
+  await pointer('pointerdown')
+  await pointer('pointermove',{clientX:799,clientY:10})
+  const preview=rect(wrapper.get<HTMLElement>('.window-snap-preview').element)
+  expect(preview).toEqual({x:406,y:48,width:382,height:456})
+  await pointer('pointerup',{clientX:799,clientY:10})
+  expect(geometry()).toEqual(preview)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('previews the right half at 800 × 600 even when Settings has no room to move', async () => {
+  const {dragTitle,pointer,geometry,write}=await setup({settings:true})
+  resizeDesktop(800,600)
+  await nextTick()
+  const initial={x:12,y:48,width:776,height:456}
+  expect(geometry()).toEqual(initial)
+  await dragTitle(798,4)
+  expect(geometry()).toEqual(initial)
+  const preview=rect(wrapper.get<HTMLElement>('.window-snap-preview').element)
+  expect(preview).toEqual({x:406,y:48,width:382,height:456})
+  await pointer('pointerup',{clientX:798,clientY:4})
+  expect(geometry()).toEqual(preview)
+  expect(wrapper.get('[aria-label="右侧停靠"]').attributes('aria-pressed')).toBe('true')
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps the original free size through corner preview, drop, drag-out and cancellation', async () => {
+  const {frame,pointer,geometry,write} = await setup()
+  await pointer('pointerdown')
+  await pointer('pointermove',{clientX:1439,clientY:951})
+  const outline=wrapper.get<HTMLElement>('.window-snap-preview').element
+  expect(Number(outline.style.zIndex)).toBeGreaterThan(Number(frame.element.style.zIndex))
+  const preview=rect(outline)
+  expect(preview).toEqual({x:726,y:486,width:702,height:426})
+  await pointer('pointerup',{clientX:1439,clientY:951})
+  expect(geometry()).toEqual(preview)
+  await pointer('pointerdown',{clientX:1077,clientY:506})
+  await pointer('pointermove',{clientX:720,clientY:300})
+  expect(geometry()).toEqual({...free,x:400,y:280})
+  await pointer('pointercancel')
+  expect(geometry()).toEqual(preview)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('forwards Option-yellow through Finder to all Finder instances across Spaces', async () => {
+  const session='inftab.window-session.v1'
+  sessionStorage.setItem(session,JSON.stringify({windows:[{workspaceId:'a'},{workspaceId:'b'}]}))
+  wrapper=mount(DesktopWindows,{
+    attachTo:document.body,
+    props:{
+      context:{} as PanelPluginContext, items:[], workspaceId:'a',
+      workspaces:[{id:'a',name:'主页',itemIds:[]},{id:'b',name:'工作',itemIds:[]}],
+      saveSpace:()=>false, history:{undo:false,redo:false}, mutate:async()=>false,
+    },
+  })
+  await nextTick()
+  await wrapper.get('.finder.active .minimize').trigger('click',{altKey:true})
+  expect(JSON.parse(sessionStorage.getItem(session)!).windows).toMatchObject([
+    {workspaceId:'a',minimized:true},{workspaceId:'b',minimized:true},
+  ])
 })
 
 it('excludes secondary input, title buttons and their descendants from drag and double-click', async () => {
@@ -82,7 +385,7 @@ it('excludes secondary input, title buttons and their descendants from drag and 
 })
 
 it('captures a title press without moving or saving below the threshold, leaving double-click intact', async () => {
-  const {title,pointer,captured,release,geometry,write} = await setup(true)
+  const {title,pointer,captured,release,geometry,write} = await setup({maximized:true})
   const original = geometry()
   for (let i=0; i<2; i++) {
     await pointer('pointerdown', {}, title.get('strong').element)
@@ -98,7 +401,7 @@ it('captures a title press without moving or saving below the threshold, leaving
 })
 
 it('can activate a background window and drag it in the same press', async () => {
-  const {frame,pointer,captured,title,geometry} = await setup(false, false)
+  const {frame,pointer,captured,title,geometry} = await setup({active:false})
   expect(frame.classes()).not.toContain('active')
   await pointer('pointerdown', {pointerType:'touch',isPrimary:false})
   expect(frame.classes()).not.toContain('active')
@@ -139,7 +442,7 @@ it.each(['mouse','touch','pen'])('commits a %s drag once, ignoring duplicate and
 
 it.each(['pointercancel','lostpointercapture','blur','resize','Escape','buttons','inert'])(
   'rolls back a maximized drag and discards its snap preview on %s', async reason => {
-    const {frame,pointer,captured,release,geometry,write} = await setup(true)
+    const {frame,pointer,captured,release,geometry,write} = await setup({maximized:true})
     const original = geometry()
     await pointer('pointerdown')
     await pointer('pointermove', {clientX:10})
@@ -191,7 +494,7 @@ it('restores docked bounds on cancellation and saves only the completed free dra
 })
 
 it('keeps the original free bounds while a maximized window is dragged to the other snap targets', async () => {
-  const {pointer,geometry,write} = await setup(true)
+  const {pointer,geometry,write} = await setup({maximized:true})
   await pointer('pointerdown')
   await pointer('pointermove', {clientX:1440})
   await pointer('pointerup', {clientX:1440})

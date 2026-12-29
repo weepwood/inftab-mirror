@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest'
-import {fitWindow,dockWindow,resizeEdges,resizeWindow,validGeometry,saveGeometry,readGeometry} from './windowGeometry'
+import {canQuarter,snapAtEdge,fitWindow,dockWindow,resizeEdges,resizeWindow,validGeometry,saveGeometry,readGeometry} from './windowGeometry'
 describe('window geometry',()=>{
  it('fits a narrow viewport without mutating the preferred dimensions',()=>{
   const g={x:600,y:400,width:850,height:570}
@@ -16,6 +16,49 @@ describe('window geometry',()=>{
   expect(Object.keys(JSON.parse(raw))).toHaveLength(32)
   expect(readGeometry('39',store)?.width).toBe(640)
   raw='bad';expect(readGeometry('39',store)).toBeUndefined()
+ })
+})
+
+describe('window tiling above the Dock',()=>{
+ // The frame supplies the desktop layer bottom plus fitWindow's 48px bottom margin.
+ it.each([[1440,900],[1280,720],[1024,636],[1025,637]])('leaves 12px gutters across all four corners at %i × %i',(w,screenHeight)=>{
+  const h=screenHeight-96+48
+  expect(canQuarter(w,h)).toBe(true)
+  const left=dockWindow('top-left',w,h), right=dockWindow('top-right',w,h)
+  const bottom=dockWindow('bottom-left',w,h), last=dockWindow('bottom-right',w,h)
+  expect(left).toEqual({x:12,y:48,width:(w-36)/2,height:(h-108)/2})
+  expect(left.height).toBeGreaterThanOrEqual(240)
+  expect(right).toEqual({...left,x:left.x+left.width+12})
+  expect(bottom).toEqual({...left,y:left.y+left.height+12})
+  expect(last).toEqual({...right,y:bottom.y})
+  expect(last.x+last.width).toBe(w-12)
+  expect(last.y+last.height).toBe(screenHeight-96)
+  expect(snapAtEdge(20,44,w,h)).toBe('top-left')
+  expect(snapAtEdge(w-20,44,w,h)).toBe('top-right')
+  expect(snapAtEdge(20,h-48,w,h)).toBe('bottom-left')
+  expect(snapAtEdge(w-20,screenHeight-1,w,h)).toBe('bottom-right')
+  expect(snapAtEdge(w/2,44,w,h)).toBe('fill')
+  expect(snapAtEdge(w/2,45,w,h)).toBeNull()
+ })
+
+ it.each([[1024,635],[800,600]])('uses a full-height half instead of two short rows at %i × %i',(w,screenHeight)=>{
+  const h=screenHeight-48
+  expect(canQuarter(w,h)).toBe(false)
+  for(const side of ['left','right'] as const){
+   const half=dockWindow(side,w,h)
+   expect(half.height).toBe(screenHeight-144)
+   for(const row of ['top','bottom'] as const){
+    expect(dockWindow(`${row}-${side}`,w,h)).toEqual(half)
+    expect(snapAtEdge(side==='left'?0:w,row==='top'?0:screenHeight,w,h)).toBe(side)
+   }
+  }
+ })
+
+ it('cannot split a narrow viewport and fits even smaller bounds than the minimum size',()=>{
+  expect(canQuarter(599,900)).toBe(false)
+  expect(snapAtEdge(0,0,599,900)).toBeNull()
+  expect(dockWindow('bottom-right',250,200)).toEqual({x:12,y:48,width:226,height:104})
+  expect(dockWindow('top-left',599,900)).toEqual(dockWindow('fill',599,900))
  })
 })
 

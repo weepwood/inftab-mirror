@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { availablePanelIds } from '../plugins/ids'
-import { activeWindow, activateWindow, closeWindow, quitApplication, windowView, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
+import { activeWindow, activateWindow, closeWindow, minimizeApplication, quitApplication, windowView, emptyWindows, maxWindows, openWindow, updateWindow, reconcileWindowSpaces } from './windowManager'
 describe('desktop window manager', () => {
   it('opens independent locations and reactivates without duplicating windows', () => {
     let s = openWindow(emptyWindows(), { workspaceId: 'default' })
@@ -59,6 +59,24 @@ it.each(availablePanelIds)('restores and closes the same %s instance across Spac
 
 describe('shared application view', () => {
   const spaces = [{ id: 'a', name: '主页', itemIds: [] }, { id: 'b', name: '工作', itemIds: [] }]
+
+  it('minimizes only one application across Spaces without reordering or losing window state', () => {
+    let state = openWindow(emptyWindows(), { workspaceId: 'a' })
+    state = openWindow(state, { workspaceId: 'a', panelId: 'notes' })
+    state = openWindow(state, { workspaceId: 'b', folderId: 'work' })
+    state = openWindow(state, { workspaceId: 'a', folderId: 'inbox' })
+    state = updateWindow(state, 4, { maximized: true, browseWorkspaceId: 'b' })
+    const minimized = minimizeApplication(state, 'finder')
+    expect(minimized.windows.map(w => w.id)).toEqual([1,2,3,4])
+    expect(minimized.windows.map(w => w.minimized)).toEqual([true,false,true,true])
+    expect(minimized.windows[1]).toBe(state.windows[1])
+    expect(activeWindow(minimized,'a')).toBe(2)
+    expect(activeWindow(minimized,'b')).toBeUndefined()
+    expect(minimizeApplication(minimized,'finder')).toEqual(minimized)
+    expect(activateWindow(minimized,4).windows.at(-1)).toEqual(state.windows[3])
+    expect(minimizeApplication(state,'notes').windows.map(w => w.minimized)).toEqual([false,true,false,false])
+    expect(state.windows.every(w => !w.minimized)).toBe(true)
+  })
 
   it('groups Finder by application, keeping its location, Space and activation order distinct', () => {
     let state = openWindow(emptyWindows(), { workspaceId: 'a', folderId: 'inbox' })

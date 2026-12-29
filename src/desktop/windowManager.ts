@@ -69,6 +69,9 @@ export function closeWindow(state: WindowState, id: number): WindowState {
 export function quitApplication(state: WindowState, app: WindowApp): WindowState {
   return { ...state, windows: state.windows.filter(w => windowApp(w) !== app) }
 }
+export function minimizeApplication(state: WindowState, app: WindowApp): WindowState {
+  return { ...state, windows: state.windows.map(w => windowApp(w) === app ? { ...w, minimized: true } : w) }
+}
 export function updateWindow(state: WindowState, id: number, patch: Partial<Pick<DesktopWindow, 'minimized' | 'maximized' | 'title' | 'spaceId' | 'browseWorkspaceId' | 'browseFolderId'>>): WindowState {
   return { ...state, windows: state.windows.map(w => w.id === id ? { ...w, ...patch } : w) }
 }
