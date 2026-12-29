@@ -31,6 +31,13 @@ export function saveGeometry(id:string,value:WindowGeometry,storage:Pick<Storage
 }
 
 export type ResizeEdges={left?:boolean;right?:boolean;top?:boolean;bottom?:boolean}
+// Keep the existing south-east handle class and cursor alongside the seven other edges.
+export const resizeEdges = {
+ n: {top:true}, s: {bottom:true}, w: {left:true}, e: {right:true},
+ nw: {top:true,left:true}, ne: {top:true,right:true},
+ sw: {bottom:true,left:true}, handle: {bottom:true,right:true},
+} satisfies Record<string, ResizeEdges>
+
 /** Resize about the opposite edge, even when the minimum or viewport is hit. */
 export function resizeWindow(g:WindowGeometry,delta:{left:number;right:number;top:number;bottom:number},edges:ResizeEdges,w:number,h:number):WindowGeometry{
  const base=fitWindow(g,w,h),bounds=fitWindow({x:0,y:0,width:w,height:h},w,h)
