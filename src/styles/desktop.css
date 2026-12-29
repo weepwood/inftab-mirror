@@ -97,7 +97,7 @@
 .mac-shell :is(.settings-nav-button, .finder-items button, .finder aside button, .finder nav button, .finder-breadcrumb) {
   user-select: none;
 }
-.mac-shell :is(.tool-content, .finder-inspector, .spotlight-preview) ::selection {
+.mac-shell :is(.tool-content, .finder-inspector, .finder-look, .spotlight-preview) ::selection {
   color: var(--mac-selection-ink);
   background: var(--mac-selection);
 }
@@ -386,7 +386,130 @@
   background: var(--bar-hover);
   color: var(--mac-ink);
 }
-.mac-shell .finder footer { font-variant-numeric: tabular-nums; }
+.mac-shell .finder main { container: finder / inline-size; }
+.mac-shell .finder nav { gap: 4px; }
+.mac-shell .finder nav > button { min-height: 30px; }
+.mac-shell .finder nav > button[aria-pressed=true] {
+  background: var(--mac-selection-soft);
+  color: var(--mac-accent-ink);
+}
+.mac-shell .finder footer > span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+}
+.mac-shell .finder-column-head { padding: 0 8px; background: var(--mac-toolbar); }
+.mac-shell .finder-column-head button {
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.finder-column-head button:first-child { flex: 1; }
+.mac-shell .finder-column-head button:last-child {
+  min-width: 80px;
+  border-inline-start: 1px solid var(--mac-separator);
+  text-align: right;
+}
+.mac-shell .finder-column-head button:is(:hover,[aria-pressed=true]) { color: var(--mac-accent-ink); }
+.finder-group {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--mac-muted);
+  font-size: var(--mac-size-label);
+  border-bottom: 1px solid var(--mac-separator);
+}
+/* A tiled Finder can be narrower than a compact viewport. */
+@container finder (max-width: 655px) {
+  .mac-shell .finder :is(nav,footer) {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    overscroll-behavior-x: contain;
+  }
+  .finder :is(nav,footer) > * { flex: none; white-space: nowrap; }
+}
+.finder-look {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: #0002;
+}
+.finder-look > section {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 428px);
+  max-height: 100%;
+  border: 1px solid var(--mac-glass-edge);
+  border-radius: var(--mac-radius-window);
+  background: var(--mac-sheen, none), var(--mac-window-glass);
+  backdrop-filter: var(--mac-window-filter, none);
+  box-shadow: var(--mac-shadow-active);
+  overflow: hidden;
+}
+.finder-look-controls { display: flex; gap: 4px; padding: 6px; background: var(--mac-toolbar); }
+.mac-shell .finder-look button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--mac-radius-control);
+  background: none;
+  font-size: 20px;
+}
+.finder-look button:last-child { margin-left: auto; }
+.mac-shell .finder-look button:enabled:hover { background: var(--bar-hover); }
+.finder-look [aria-live] {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.5;
+  user-select: text;
+}
+.finder-look [aria-live]:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: -3px; }
+.finder-look strong { font-size: var(--mac-size-title); }
+.finder-look small { color: var(--mac-muted); font-size: var(--mac-size-label); }
+.finder-look .mac-folder-icon { --folder-size: 72px; }
+.finder-look .mac-folder-icon b {
+  position: absolute;
+  z-index: 1;
+  inset: 44% 6% auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #124065;
+}
+.mac-shell .finder-look .mark {
+  min-width: 68px;
+  width: auto;
+  min-height: 68px;
+  height: auto;
+  padding: 8px;
+  font-weight: 600;
+  font-size: 22px;
+  border-radius: 16px;
+  box-shadow: var(--mac-edge);
+}
+.mac-shell.compact .finder-look button { width: 40px; height: 38px; }
+.mac-shell.compact .finder-column-head button { min-height: 34px; }
+@media (max-height: 480px) {
+  .finder-look { padding: 5px; }
+  .finder-look [aria-live] { padding: 8px; gap: 5px; }
+  .finder-look .mac-folder-icon { --folder-size: 40px; }
+  .mac-shell .finder-look .mark { min-width: 40px; min-height: 40px; font-size: 16px; }
+}
 .mac-shell.compact .finder-breadcrumb button { min-height: 34px; }
 @media (forced-colors: active) {
   .mac-shell .finder.active aside button.active, .mac-shell .finder .finder-breadcrumb button:last-child {

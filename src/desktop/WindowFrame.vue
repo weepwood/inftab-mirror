@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { PanelLeft, PanelRight } from '@lucide/vue'
 import { useCompactShell } from '../shell/shellState'
 import { navigateMenu } from '../components/menuNavigation'
+import { isComposingKey } from '../composables/overlayFocus'
 import { canQuarter, fitSnap, snapAtEdge, fitWindow, dockWindow, resizeEdges, resizeWindow, readGeometry, saveGeometry, type WindowGeometry, type WindowSnap, type ResizeEdges } from './windowGeometry'
 const props=defineProps<{kind:'finder'|'tool'; title:string; description?:string; label:string; geometryKey:string; active:boolean; minimized:boolean; maximized:boolean; cascade:number; layer:number; dark?:boolean; hidden?:boolean; blocked?:boolean}>()
 const emit=defineEmits<{activate:[];close:[];minimize:[];minimizeApp:[];maximize:[];keydown:[event:KeyboardEvent]}>()
@@ -166,7 +167,7 @@ function cancel() {
  release(gesture)
 }
 function escapeGesture(e: KeyboardEvent) {
- if (e.key !== 'Escape' || e.isComposing) return
+ if (e.key !== 'Escape' || isComposingKey(e)) return
  e.preventDefault()
  e.stopPropagation()
  if(menu.value?.contains(document.activeElement))green.value?.focus()
@@ -233,7 +234,7 @@ function greenClick(e:MouseEvent) {
  choose(e.altKey?'zoom':'fill')
 }
 function greenKey(e:KeyboardEvent) {
- if(e.isComposing)return
+ if(isComposingKey(e))return
  if(e.key==='Enter'||e.key===' ')held=false
  if(e.key==='ArrowDown'||e.key==='ArrowUp'||e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){
   e.preventDefault()
@@ -245,9 +246,12 @@ function titleDoubleClick(e:MouseEvent){
  if(!compact.value && !dragged && !(e.target as Element)?.closest('button'))choose('fill')
 }
 function handleKey(e:KeyboardEvent){
+ if(isComposingKey(e))return
+ // Give the window content (e.g. Quick Look) first refusal on Escape.
  emit('keydown',e)
- if(e.defaultPrevented||e.cancelBubble||e.isComposing||e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLSelectElement)return
- if(e.key==='Escape'){e.stopPropagation();emit('close')}
+ if(e.key!=='Escape'||e.defaultPrevented||e.cancelBubble||e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement||e.target instanceof HTMLSelectElement)return
+ e.stopPropagation()
+ if(!e.repeat)emit('close')
 }
 onMounted(()=>{
  let saved:WindowGeometry|undefined

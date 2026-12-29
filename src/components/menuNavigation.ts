@@ -1,11 +1,15 @@
-// Shared by launcher, workspace and Dock menus. Native form selects keep their
+// Shared by launcher, workspace, Finder and Dock menus. Native form selects keep their
 // own platform keyboard behavior; these helpers are only for ARIA action menus.
+export function menuItems(menu: HTMLElement) {
+  return [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
+}
+
 // Fixed grids can supply their column count. The Dock measures its responsive grid.
 export function navigateMenu(event: KeyboardEvent, grid?: HTMLElement | number) {
   const key = event.key
   const horizontal = grid && (key === 'ArrowLeft' || key === 'ArrowRight')
   if (!horizontal && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return
-  const items = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
+  const items = menuItems(event.currentTarget as HTMLElement)
   if (!items.length) return
   event.preventDefault()
   event.stopPropagation()

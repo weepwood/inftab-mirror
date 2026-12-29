@@ -478,6 +478,128 @@ test('Finder roving focus supports keyboard range selection',async({page})=>{
  await one.click();await one.press('Shift+ArrowDown')
  await expect(two).toBeFocused();await expect(one).toHaveAttribute('aria-pressed','true');await expect(two).toHaveAttribute('aria-pressed','true')
  await two.press('Space');await expect(two).toHaveAttribute('aria-pressed','false')
+ const preview=finder.getByRole('dialog',{name:'快速预览'})
+ await expect(preview).toHaveCount(0)
+ await expect(one).toHaveAttribute('aria-pressed','true')
+ await one.press('Space')
+ await expect(preview).toContainText('Keyboard one')
+ await page.keyboard.press('ArrowRight')
+ await expect(preview).toContainText('Keyboard two')
+ await page.keyboard.press('Space')
+ await expect(preview).toHaveCount(0)
+ await expect(one).toBeFocused()
+ await expect(one).toHaveAttribute('aria-pressed','true')
+ await one.press('Shift+Space')
+ await expect(one).toHaveAttribute('aria-pressed','false')
+ await expect(preview).toHaveCount(0)
+})
+
+test.describe('Finder Quick Look',()=>{
+ const title='中文资料与阅读清单'.repeat(6)
+ const url='https://example.com/'+ 'long-path-'.repeat(180)
+ async function seed(page:Page,themeMode:string){
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.addInitScript(({themeMode,title,url})=>{
+   const style={mark:'读',color:'#467d68'}
+   localStorage.setItem('inftab.preferences.v1',JSON.stringify({themeMode}))
+   localStorage.setItem('inftab.shortcuts.v1',JSON.stringify([
+    {...style,id:'ql-url',title,url,tags:['资料','收藏']},
+    {...style,id:'ql-member',title:'内部链接',url:'https://example.com/member'},
+   ]))
+   localStorage.setItem('inftab.folders.v1',JSON.stringify([
+    {...style,id:'ql-empty',title:'空文件夹',shortcutIds:[]},
+    {...style,id:'ql-parent',title:'阅读资料',shortcutIds:['ql-member']},
+   ]))
+   const order=['ql-empty','ql-url','ql-parent']
+   localStorage.setItem('inftab.launcher-order.v1',JSON.stringify(order))
+   localStorage.setItem('inftab.home-workspaces.v1',JSON.stringify([{id:'default',name:'主页',itemIds:[...order,'ql-member']}]))
+  },{themeMode,title,url})
+  await page.goto('/')
+ }
+
+ test('keeps two independent windows local and lets Escape return to the original Finder',async({page,context})=>{
+  await page.setViewportSize({width:1280,height:720})
+  await seed(page,'light')
+  await page.locator('.desktop-icon[data-item-id="ql-parent"]').click()
+  const sub=page.locator('.finder').filter({has:page.locator('[data-finder-id="ql-member"]')})
+  const member=sub.locator('[data-finder-id="ql-member"]')
+  await member.click()
+  const origin=new URL(page.url()).origin
+  const external:string[]=[]
+  await context.route('**/*',route=>{
+   const request=new URL(route.request().url())
+   if(request.origin===origin||!/^https?:$/.test(request.protocol))return route.continue()
+   external.push(request.origin)
+   return route.abort()
+  })
+  await member.press('Space')
+  const first=sub.getByRole('dialog',{name:'快速预览'})
+  await expect(first).toContainText('内部链接')
+  await expect(first).toContainText('主页 / 阅读资料')
+  await page.locator('[data-menu="文件"]').click()
+  await page.getByRole('menuitem',{name:'打开 Finder',exact:true}).click()
+  const root=page.locator('.finder').filter({has:page.locator('[data-finder-id="ql-empty"]')})
+  const empty=root.locator('[data-finder-id="ql-empty"]')
+  await empty.click()
+  await root.getByRole('button',{name:'快速预览'}).click()
+  const second=root.getByRole('dialog',{name:'快速预览'})
+  await expect(second).toContainText('空文件夹')
+  await expect(second).toContainText('0 项')
+  await page.keyboard.press('ArrowRight')
+  await expect(second).toContainText(url)
+  await expect(second).toContainText('资料 · 收藏')
+  await expect(second.locator('iframe,img,[src],[href]')).toHaveCount(0)
+  await expect(first).toContainText('内部链接')
+  await page.keyboard.press('Escape')
+  await expect(second).toHaveCount(0)
+  await expect(empty).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(root.locator('[data-finder-id="ql-url"]')).toBeFocused()
+  await root.getByRole('button',{name:'关闭 Finder'}).click()
+  await expect(first).toBeVisible()
+  await first.press('Escape')
+  await expect(member).toBeFocused()
+  const search=sub.getByRole('textbox',{name:'搜索 Finder'})
+  await search.fill('内部')
+  await search.press('Space')
+  await expect(search).toHaveValue('内部 ')
+  await expect(first).toHaveCount(0)
+  expect(external).toEqual([])
+ })
+
+ for(const [width,height] of [[1440,900],[1280,720],[1024,768],[390,844],[844,390]] as const){
+  for(const theme of ['light','dark']){
+   test('shows grouped icons, list and long local text '+width+'x'+height+' '+theme,async({page},info)=>{
+    await page.setViewportSize({width,height})
+    await seed(page,theme)
+    await page.getByRole('button',{name:'Finder',exact:true}).click()
+    const finder=page.getByRole('dialog',{name:'Finder 入口管理'})
+    const capture=async(name:string)=>info.attach(name,{body:await page.screenshot({animations:'disabled'}),contentType:'image/png'})
+    await finder.getByRole('button',{name:'按类型分组'}).click()
+    await expect(finder.locator('.finder-group')).toHaveText(['文件夹','快捷入口'])
+    await capture('finder-grouped-icons')
+    await finder.getByRole('button',{name:'列表视图'}).click()
+    await finder.getByRole('combobox',{name:'排序入口'}).selectOption('name')
+    await finder.getByRole('button',{name:'降序排列'}).click()
+    await expect(finder.locator('footer')).toContainText('名称↓')
+    const link=finder.locator('[data-finder-id="ql-url"]')
+    await link.click()
+    await capture('finder-grouped-list')
+    await link.press('Space')
+    const card=finder.getByRole('dialog',{name:'快速预览'})
+    await expect(card.locator('strong')).toHaveText(title)
+    await expect(card).toContainText(url)
+    await expect(card).toBeInViewport({ratio:1})
+    expect(await card.locator('[aria-live]').evaluate(el=>el.scrollWidth<=el.clientWidth&&el.clientHeight>0)).toBe(true)
+    await capture('finder-quick-look')
+    await page.keyboard.press('Escape')
+    await expect(card).toHaveCount(0)
+    await expect(link).toBeFocused()
+    await finder.getByRole('button',{name:'详情',exact:true}).click()
+    await expect(finder.locator('.finder-inspector')).toContainText(url)
+   })
+  }
+ }
 })
 test('Spotlight opens and highlights the exact todo instead of only its panel',async({page})=>{
  await page.addInitScript(()=>{
