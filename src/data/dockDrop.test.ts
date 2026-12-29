@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { applyDockDrop, dockDragMime, readDockDragId, setDockDragData } from './dockDrop'
+import { applyDockDrop, dockDragMime, dockRelease, readDockDragId, setDockDragData, unpinDockItem } from './dockDrop'
 
 describe('applyDockDrop', () => {
   it.each([
@@ -16,6 +17,43 @@ describe('applyDockDrop', () => {
     expect(result.status).toBe(status)
   })
 
+  it('removes once at capacity, never appends on repeated release and frees exactly one slot', () => {
+    const full = Array.from({ length: 24 }, (_, index) => 'pin-' + index)
+    expect(applyDockDrop(full, 'absent', unpinDockItem)).toEqual({ status: 'unchanged', dockItemIds: full })
+    const first = applyDockDrop(full, 'pin-1', unpinDockItem)
+    expect(first).toEqual({ status: 'removed', dockItemIds: ['pin-0', ...full.slice(2)] })
+    expect(applyDockDrop(first.dockItemIds, 'pin-1', unpinDockItem)).toEqual({ ...first, status: 'unchanged' })
+    const restored = applyDockDrop(first.dockItemIds, 'pin-1', 'pin-2')
+    expect(restored).toEqual({ status: 'pinned', dockItemIds: full })
+    expect(applyDockDrop(restored.dockItemIds, 'extra').status).toBe('capacity')
+  })
+})
+
+it('distinguishes cancellation, invalid targets and the bare desktop, including system ID collisions', () => {
+  const shell = document.createElement('div')
+  shell.className = 'mac-shell'
+  shell.innerHTML = '<button data-system="desktop:finder"></button><button data-system="launchpad"></button><button data-window="1"></button><button data-dock-item-id="finder"></button><div class="desktop-surface"><div class="desktop-canvas"><button class="desktop-icon"></button></div></div>'
+  document.body.append(shell)
+  try {
+    const canvas = shell.querySelector('.desktop-canvas')!
+    const pin = shell.querySelector<HTMLElement>('[data-dock-item-id]')!
+    expect(dockRelease(undefined, canvas)).toBe('cancelled')
+    expect(dockRelease(pin, null)).toBe('cancelled')
+    for (const source of shell.querySelectorAll<HTMLElement>('[data-system],[data-window]')) {
+      expect(dockRelease(source, canvas)).toBe('invalid')
+    }
+    expect(dockRelease(pin, canvas.firstElementChild)).toBe('invalid')
+    expect(dockRelease(pin, document.body)).toBe('invalid')
+    expect(dockRelease(pin, canvas)).toBe('remove')
+    expect(dockRelease(pin, canvas.parentElement)).toBe('remove')
+    shell.setAttribute('inert', '')
+    expect(dockRelease(pin, canvas)).toBe('invalid')
+    shell.removeAttribute('inert')
+    pin.remove()
+    expect(dockRelease(pin, canvas)).toBe('invalid')
+  } finally {
+    shell.remove()
+  }
 })
 
 it('round-trips the shared native drag payload and accepts Finder multi-selection fallback', () => {

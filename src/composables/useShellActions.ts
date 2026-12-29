@@ -1,5 +1,5 @@
 import type { ComputedRef } from 'vue'
-import { applyDockDrop, type DockDropResult } from '../data/dockDrop'
+import { applyDockDrop, unpinDockItem, type DockDropResult, type DockTarget } from '../data/dockDrop'
 import type { LauncherItem } from '../types'
 import type { useLocalWorkspace } from './useLocalWorkspace'
 
@@ -12,7 +12,7 @@ type ActionSource = Pick<Workspace,
 >
 
 export function useShellActions(source: ActionSource, items: ComputedRef<LauncherItem[]>) {
-  function dockLauncherItem(id: string, targetId?: string, after = false): DockDropResult {
+  function dockLauncherItem(id: string, targetId?: DockTarget, after = false): DockDropResult {
     const result = applyDockDrop(source.preferences.value.dockItemIds, id, targetId, after)
     if (result.status !== 'capacity' && result.status !== 'unchanged') {
       source.updatePreferences({ dockItemIds: result.dockItemIds })
@@ -25,12 +25,7 @@ export function useShellActions(source: ActionSource, items: ComputedRef<Launche
   return {
     dockLauncherItem,
     toggleDockItem(id: string) {
-      const { dockItemIds } = source.preferences.value
-      if (dockItemIds.includes(id)) {
-        source.updatePreferences({ dockItemIds: dockItemIds.filter(itemId => itemId !== id) })
-      } else {
-        dockLauncherItem(id)
-      }
+      dockLauncherItem(id, source.preferences.value.dockItemIds.includes(id) ? unpinDockItem : undefined)
     },
     reorderItems(sourceId: string, targetId: string) {
       source.reorderLauncherItems(sourceId, targetId, visibleIds())

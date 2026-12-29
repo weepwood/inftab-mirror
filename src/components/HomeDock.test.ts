@@ -314,6 +314,75 @@ describe('Dock folder grid', () => {
 })
 
 describe('HomeDock magnification', () => {
+  it.each([
+    { pins: 0, size: 37, gap: 0 },
+    { pins: 4, size: 49, gap: 2 },
+    { pins: 24, size: 67, gap: 16 },
+  ])('uses measured centers across dividers and scrolling with $pins pins and $size px slots', async ({ pins, size, gap }) => {
+    const items = Array.from({ length: pins }, (_, i) => ({ ...item, id: 'pin-' + i }))
+    const view = windowView(openWindow(emptyWindows(), { workspaceId: 'home', panelId: 'notes' }), 'home', [])
+    wrapper = mount(HomeDock, { props: { items, view, magnificationEnabled: true, iconSize: size - 5, iconGap: gap } })
+    const dock = wrapper.get<HTMLElement>('.home-dock').element
+    const track = wrapper.get<HTMLElement>('.home-dock-track').element
+    const slots = Array.from(track.querySelectorAll<HTMLElement>('.home-dock-entry'))
+    const centers: number[] = []
+    let left = 100
+    for (const slot of slots) {
+      if (slot.classList.contains('dock-divider')) left += 16
+      Object.defineProperties(slot, { offsetParent: { value: track }, offsetLeft: { value: left }, offsetWidth: { value: size } })
+      centers.push(left + size / 2)
+      // A FLIP translation must not affect the horizontal center.
+      vi.spyOn(slot, 'getBoundingClientRect').mockReturnValue(new DOMRect(left + 18, 100, size, size))
+      left += size + gap
+    }
+    const width = pins === 24 ? 800 : left + 100
+    const rect = new DOMRect(0, 0, width, 200)
+    vi.spyOn(dock, 'getBoundingClientRect').mockReturnValue(rect)
+    const measure = vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(rect)
+    const scale = (i: number) => Number(slots[i]!.style.getPropertyValue('--dock-scale'))
+    let frame: FrameRequestCallback | undefined, time = 0
+    const request = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frame = callback; return 1 })
+    function settle() {
+      for (let i = 0; frame && i < 60; i++) {
+        const callback = frame
+        frame = undefined
+        callback(time += 16)
+      }
+      expect(frame).toBeUndefined()
+    }
+    function point(i: number, dy = 0) {
+      dock.dispatchEvent(pointerEvent('pointermove', { pointerType: 'mouse', clientX: centers[i]! - track.scrollLeft, clientY: 100 + size / 2 + dy }))
+      settle()
+    }
+    try {
+      expect(slots).toHaveLength(pins + 3)
+      for (const i of [1, 2, pins === 24 ? 4 : slots.length - 1]) {
+        point(i)
+        expect(scale(i)).toBe(1.65)
+        expect(scale(i - 1)).toBeLessThan(scale(i))
+      }
+      const reads = measure.mock.calls.length
+      point(2, size / 2)
+      expect(scale(2)).toBeLessThan(1.65)
+      expect(measure).toHaveBeenCalledTimes(reads)
+      if (pins === 24) {
+        point(4)
+        track.scrollLeft = centers[13]! - centers[4]!
+        await wrapper.get('.home-dock-track').trigger('scroll')
+        settle()
+        expect(scale(13)).toBe(1.65)
+        expect(scale(4)).toBe(1)
+        expect(measure.mock.calls.length).toBeGreaterThan(reads)
+        track.scrollLeft = left + 100 - width
+        await wrapper.get('.home-dock-track').trigger('scroll')
+        point(slots.length - 1)
+        expect(scale(slots.length - 1)).toBe(1.65)
+      }
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   it('uses stable icon positions while magnifying and clears styles on leave', () => {
     wrapper = mount(HomeDock, {
       props: {
@@ -453,6 +522,89 @@ it('previews empty, first, middle and trailing slots without reading the protect
   await track.trigger('drop',{dataTransfer})
   expect(wrapper.emitted('reorder')).toEqual([['notes',undefined,false]])
   expect(wrapper.find('.dock-drop-after,.dock-drop-before,.dock-dragging').exists()).toBe(false)
+})
+
+it('reveals auto-hide for incoming Finder or desktop drags without granting removal', async () => {
+  wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [item], autoHide: true } })
+  const dock = wrapper.get('.home-dock')
+  const desktop = document.createElement('div')
+  desktop.className = 'desktop-canvas'
+  document.body.append(desktop)
+  try {
+    for (const type of ['text/plain', 'application/x-inftab-dock', 'application/x-inftab-shortcuts']) {
+      const dataTransfer = { types: [type], getData: vi.fn(() => item.id) }
+      desktop.dispatchEvent(pointerEvent('dragstart', { dataTransfer }))
+      await nextTick()
+      expect(dock.classes().includes('dock-dragging')).toBe(type !== 'text/plain')
+      desktop.dispatchEvent(pointerEvent('dragover', { dataTransfer }))
+      desktop.dispatchEvent(pointerEvent('drop', { dataTransfer }))
+      desktop.dispatchEvent(pointerEvent('dragend', { dataTransfer }))
+      await nextTick()
+      expect(dock.classes()).not.toContain('dock-dragging')
+      expect(dataTransfer.getData).not.toHaveBeenCalled()
+      expect(wrapper.emitted('remove')).toBeUndefined()
+    }
+  } finally {
+    desktop.remove()
+  }
+})
+
+it('only commits a previewed desktop drop and cancels stale, foreign and returned drags', async () => {
+  wrapper = mount(HomeDock, { attachTo: document.body, props: { items: [item], autoHide: true } })
+  const pin = wrapper.get('[data-dock-item-id]')
+  const desktop = document.createElement('div')
+  desktop.className = 'desktop-canvas'
+  const icon = desktop.appendChild(document.createElement('button'))
+  document.body.append(desktop)
+  const dataTransfer = { dropEffect: 'none', setData: vi.fn(), getData: vi.fn(() => item.id) }
+  const send = async (type: string, target: Element = desktop) => {
+    const event = pointerEvent(type, { dataTransfer })
+    target.dispatchEvent(event)
+    await nextTick()
+    return event.defaultPrevented
+  }
+  const preview = async () => {
+    await pin.trigger('dragstart', { dataTransfer })
+    expect(await send('dragover')).toBe(true)
+    expect(wrapper!.get('.dock-remove-hint').text()).toBe('从 Dock 移除')
+    expect(wrapper!.get('.home-dock').classes()).toContain('dock-dragging')
+  }
+  try {
+    expect(await send('dragover')).toBe(false)
+    await pin.trigger('dragstart', { dataTransfer })
+    expect(await send('drop')).toBe(false)
+    for (const cancel of ['Escape', 'blur', 'dragend', 'invalid', 'return', 'mismatch', 'blocked']) {
+      await preview()
+      if (cancel === 'Escape') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      if (cancel === 'blur') window.dispatchEvent(new Event('blur'))
+      if (cancel === 'dragend') {
+        dataTransfer.dropEffect = 'none'
+        await pin.trigger('dragend', { dataTransfer })
+      }
+      if (cancel === 'invalid') expect(await send('drop', icon)).toBe(false)
+      if (cancel === 'return') {
+        await pin.trigger('dragover', { dataTransfer })
+        expect(wrapper.find('.dock-remove-hint').exists()).toBe(false)
+        await pin.trigger('drop', { dataTransfer })
+      }
+      if (cancel === 'mismatch') dataTransfer.getData.mockReturnValueOnce('other')
+      if (cancel === 'blocked') await wrapper.setProps({ blocked: true })
+      expect(await send('drop')).toBe(false)
+      expect(wrapper.find('.dock-remove-hint,.dock-dragging').exists()).toBe(false)
+      expect(wrapper.emitted('remove')).toBeUndefined()
+    }
+    await wrapper.setProps({ blocked: false })
+    dataTransfer.getData.mockClear()
+    await preview()
+    expect(dataTransfer.getData).not.toHaveBeenCalled()
+    expect(await send('drop')).toBe(true)
+    expect(await send('drop')).toBe(false)
+    await pin.trigger('dragend')
+    expect(wrapper.emitted('remove')).toEqual([[item.id]])
+    expect(wrapper.emitted('reorder')).toBeUndefined()
+  } finally {
+    desktop.remove()
+  }
 })
 
 it('moves a dock drag to the blank end and announces a self-drop without changing order', async () => {

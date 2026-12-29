@@ -22,6 +22,7 @@ function windowViewport() {
  return {w:innerWidth, h:bottom ? Math.min(innerHeight, bottom + 48) : innerHeight}
 }
 const viewport=ref(windowViewport())
+let workArea: ResizeObserver | undefined
 const dragFromMax=ref(false)
 const isMaximized=computed(()=>props.maximized&&!dragFromMax.value)
 function available(target:Layout) {
@@ -60,7 +61,11 @@ function dockTransition(el:Element){
    ? '.home-dock [data-panel="' + panelId + '"]'
    : '.home-dock [data-system="desktop:finder"]')
  const r=target&&target.getBoundingClientRect(),g=fitted.value
- const usable=!compact.value&&dockMotion&&!props.hidden&&r&&r.width&&r.height&&getComputedStyle(target).visibility!=='hidden'&&r.top<innerHeight&&r.bottom>0
+ const css=target&&getComputedStyle(target)
+ // A hiding tray may still be onscreen during its grace period. Also reject
+ // buttons clipped by a scrolled track or covered by another surface.
+ const usable=!compact.value&&dockMotion&&!props.hidden&&r&&r.width&&r.height&&css?.visibility!=='hidden'
+  &&!css?.getPropertyValue('--dock-hidden')&&r.bottom<=innerHeight&&target.contains(document.elementFromPoint?.(r.x+r.width/2,r.y+r.height/2) ?? null)
  frame.style.setProperty('--window-end-x',usable?(r.x+r.width/2-g.x-g.width/2)+'px':'0px')
  frame.style.setProperty('--window-end-y',usable?(r.y+r.height/2-g.y-g.height/2)+'px':'0px')
  frame.style.setProperty('--window-end-scale',usable?'.09':'.97')
@@ -248,6 +253,11 @@ onMounted(()=>{
  let saved:WindowGeometry|undefined
  try{saved=readGeometry(props.geometryKey,sessionStorage)}catch{/* denied storage */}
  preferred.value=saved??{...preferred.value,x:(innerWidth-preferred.value.width)/2+props.cascade*18,y:64+props.cascade*16}
+ const layer=root.value?.closest('.desktop-layer')
+ if(layer&&typeof ResizeObserver!=='undefined'){
+  workArea=new ResizeObserver(()=>{if(windowViewport().h!==viewport.value.h)onResize()})
+  workArea.observe(layer,{box:'border-box'})
+ }
  window.addEventListener('resize',onResize);window.addEventListener('blur',cancel)
 })
 watch(compact, onResize, { flush: 'post' })
@@ -266,7 +276,7 @@ watch([()=>props.active,concealed],([active,hidden])=>{
  if(active&&!hidden)void nextTick(focusFrame)
  else{stopMotion();cancel()}
 },{immediate:true})
-onBeforeUnmount(()=>{stopMotion();cancel();window.removeEventListener('resize',onResize);window.removeEventListener('blur',cancel)})
+onBeforeUnmount(()=>{workArea?.disconnect();stopMotion();cancel();window.removeEventListener('resize',onResize);window.removeEventListener('blur',cancel)})
 </script>
 <template>
  <div v-if="preview" class="window-snap-preview" aria-hidden="true" :style="frameStyle(bounds(preview),layer+1)"/>

@@ -454,6 +454,127 @@ test('Dock keyboard reorder preserves focus and persisted order with bounded mag
 })
 
 
+for (const [width, height, touch] of [
+  [1440, 900, false], [1280, 720, false], [390, 844, true], [844, 390, true], [768, 1024, true],
+] as const) {
+  test.describe(`Dock at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch })
+    for (const themeMode of ['light', 'dark']) {
+      test(`system entries, dividers and minimized tools in ${themeMode}`, async ({ page }, info) => {
+        await page.addInitScript(themeMode => {
+          const count = Number(new URLSearchParams(location.search).get('pins'))
+          const pins = Array.from({ length: count }, (_, i) => ({
+            id: 'dock-' + i, title: '入口' + (i + 1), url: 'https://example.com/' + i, mark: String(i + 1),
+            color: ['#4372bf', '#42916f', '#9b5bb6', '#d17330'][i % 4],
+          }))
+          localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(pins))
+          localStorage.setItem('inftab.preferences.v1', JSON.stringify({
+            themeMode, dockItemIds: pins.map(p => p.id), dockAutoHide: matchMedia('(pointer: coarse)').matches,
+          }))
+          sessionStorage.setItem('inftab.window-session.v1', JSON.stringify({
+            windows: count ? ['notes', 'todos'].map(panelId => ({ panelId, minimized: true })) : [],
+          }))
+        }, themeMode)
+        const dock = page.locator('.home-dock')
+        for (const pins of [0, 4, 24]) {
+          await page.goto('/?pins=' + pins)
+          await expect(dock.locator('[data-system]')).toHaveCount(2)
+          await expect(dock.locator('[data-dock-item-id]')).toHaveCount(pins)
+          await expect(dock.locator('[data-window] [data-state=minimized]')).toHaveCount(pins ? 2 : 0)
+          await expect(dock.locator('.dock-divider')).toHaveCount(pins ? 2 : 0)
+          await expect(dock.locator('[data-system]').first()).toBeInViewport()
+          await page.screenshot({ path: info.outputPath(`dock-${pins}.png`), animations: 'disabled' })
+          if (pins) {
+            const last = dock.locator('[data-window]').last()
+            await last.scrollIntoViewIfNeeded()
+            await expect(last).toBeInViewport()
+            await page.screenshot({ path: info.outputPath(`dock-${pins}-windows.png`), animations: 'disabled' })
+          }
+        }
+      })
+    }
+    if (touch) test('swipe up on a pin opens Launchpad without launching the tool', async ({ page, context, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Touch input through CDP')
+      await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({
+        dockAutoHide: true, dockMagnification: true, dockItemIds: ['todos'],
+      })))
+      await page.goto('/')
+      const pin = page.locator('[data-dock-item-id=todos]')
+      await expect(pin).toBeInViewport()
+      const box = (await pin.boundingBox())!
+      const x = box.x + box.width / 2, y = box.y + box.height / 2
+      const session = await context.newCDPSession(page)
+      try {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+        for (const dy of [24, 56, 90]) {
+          await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - dy }] })
+        }
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await expect(page.locator('.launchpad')).toBeVisible()
+        await expect(page.locator('.tool-window,.dock-remove-hint')).toHaveCount(0)
+        await expect(pin).toBeInViewport()
+      } finally { await session.detach() }
+    })
+  })
+}
+
+test('an overflowing Dock remeasures the slot under a stationary mouse after scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.addInitScript(() => {
+    const pins = Array.from({ length: 24 }, (_, i) => ({ id: 'pin-' + i, title: '入口' + i, url: 'https://example.com/' + i, mark: String(i), color: '#4176e8' }))
+    localStorage.setItem('inftab.shortcuts.v1', JSON.stringify(pins))
+    localStorage.setItem('inftab.preferences.v1', JSON.stringify({
+      dockItemIds: pins.map(item => item.id), dockMagnification: true, dockFollowLauncherSize: false, dockIconSize: 54, dockIconGap: 16,
+    }))
+  })
+  await page.goto('/')
+  const track = page.locator('.home-dock-track')
+  const entries = track.locator('.home-dock-entry')
+  await expect(entries).toHaveCount(26)
+  const current = entries.nth(8), next = entries.nth(13)
+  const box = (await current.boundingBox())!
+  const scale = (index: number) => entries.nth(index).evaluate(el => Number(getComputedStyle(el).getPropertyValue('--dock-scale')))
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect.poll(() => scale(8)).toBeCloseTo(1.65, 2)
+  const shift = (await next.boundingBox())!.x - box.x
+  await track.evaluate((el, px) => { el.scrollLeft += px }, shift)
+  await expect.poll(() => scale(13)).toBeCloseTo(1.65, 2)
+  await expect.poll(() => scale(8)).toBe(1)
+  expect((await next.boundingBox())!.x).toBeCloseTo(box.x, 0)
+  await page.mouse.move(100, 100)
+  await expect(page.locator('.home-dock')).not.toHaveClass(/is-magnifying/)
+})
+
+test('auto-hide keeps the bottom edge live and waits for hover, focus and the Dock menu to leave', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.addInitScript(() => localStorage.setItem('inftab.preferences.v1', JSON.stringify({ dockAutoHide: true, dockItemIds: ['calendar'] })))
+  await page.goto('/')
+  const dock = page.locator('.home-dock')
+  const pin = dock.locator('[data-dock-item-id=calendar]')
+  await expect(pin).not.toBeInViewport()
+  await page.mouse.move(640, 719)
+  await expect(dock).toHaveCSS('transition-delay', '0.06s')
+  await expect(pin).toBeInViewport({ ratio: 1 })
+  await page.mouse.move(300, 200)
+  await expect(dock).toHaveCSS('transition-delay', '0.26s')
+  await expect(pin).toBeInViewport({ ratio: 1 })
+  await expect(pin).not.toBeInViewport()
+  await pin.focus()
+  await expect(pin).toBeInViewport({ ratio: 1 })
+  await pin.press('Shift+F10')
+  const menu = page.locator('.dock-context-menu')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await expect(dock).toHaveClass(/dock-menu-open/)
+  await expect(pin).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(pin).toBeFocused()
+  await page.locator('.skip-link').focus()
+  await expect(pin).not.toBeInViewport()
+})
+
 test('Dock spring retargets across icons and settles without leaving enlarged styles', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1440, height: 900 })

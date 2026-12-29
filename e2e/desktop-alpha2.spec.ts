@@ -286,6 +286,85 @@ test('Dock indicates running tools and restores their existing windows',async({p
  await expect(dock).not.toHaveAttribute('data-running','true')
 })
 
+test('dragging a pin back, cancelling and dropping on bare desktop preserve the running tool',async({page},info)=>{
+ await page.setViewportSize({width:1440,height:900})
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.addInitScript(()=>localStorage.setItem('inftab.preferences.v1',JSON.stringify({dockItemIds:['notes'],dockMagnification:false,dockAutoHide:true})))
+ await page.goto('/')
+ const launcher=page.locator('.desktop-icon[data-item-id=todos]')
+ const pin=page.locator('[data-dock-item-id=todos]')
+ const dock=page.locator('.home-dock')
+ const hint=dock.locator('.dock-remove-hint')
+ const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('inftab.preferences.v1')!).dockItemIds)
+ const notes=dock.locator('[data-dock-item-id=notes]')
+ await expect(notes).not.toBeInViewport()
+ await launcher.hover()
+ const icon=(await launcher.boundingBox())!
+ await page.mouse.down()
+ await page.mouse.move(icon.x-16,icon.y+20,{steps:5})
+ await expect(notes).toBeInViewport({ratio:1})
+ const target=(await notes.boundingBox())!
+ await page.mouse.move(target.x+6,target.y+20,{steps:12})
+ await page.mouse.move(target.x+6,target.y+20)
+ await page.mouse.up()
+ await expect.poll(saved).toEqual(['todos','notes'])
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport()
+ await pin.click()
+ const tool=page.getByRole('dialog',{name:'待办事项',exact:true})
+ const draft=tool.locator('.inline-add input')
+ await draft.fill('保留草稿')
+ const empty=await page.locator('.desktop-canvas').evaluate(el=>{
+  const rect=el.getBoundingClientRect()
+  for(let y=rect.top+30;y<innerHeight-120;y+=48){
+   for(let x=rect.left+30;x<rect.right;x+=48){
+    if(document.elementFromPoint(x,y)===el)return {x,y}
+   }
+  }
+  throw new Error('No bare desktop drop target')
+ })
+ async function dragOut(){
+  await page.mouse.move(720,899)
+  await expect(pin).toBeInViewport({ratio:1})
+  const box=(await pin.boundingBox())!
+  const x=box.x+box.width/2,y=box.y+box.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x,y-15,{steps:3})
+  await page.mouse.move(empty.x,empty.y,{steps:10})
+  await page.mouse.move(empty.x,empty.y)
+  await expect(hint).toHaveText('从 Dock 移除')
+  await expect(pin).toBeInViewport()
+  return {x,y}
+ }
+ const start=await dragOut()
+ await page.mouse.move(start.x,start.y,{steps:8})
+ await page.mouse.move(start.x,start.y)
+ await expect(hint).toHaveCount(0)
+ await page.mouse.up()
+ await expect(pin).toHaveCount(1)
+ await dragOut()
+ await page.keyboard.press('Escape')
+ await page.mouse.up()
+ await expect(hint).toHaveCount(0)
+ await dragOut()
+ const windowBox=(await tool.boundingBox())!
+ await page.mouse.move(windowBox.x+80,windowBox.y+20,{steps:6})
+ await page.mouse.up()
+ await expect(hint).toHaveCount(0)
+ await expect.poll(saved).toEqual(['todos','notes'])
+ await dragOut()
+ await page.screenshot({path:info.outputPath('dock-remove-preview.png')})
+ await page.mouse.up()
+ await expect.poll(saved).toEqual(['notes'])
+ await expect(pin).toHaveCount(0)
+ await expect(launcher).toHaveCount(1)
+ await expect(draft).toHaveValue('保留草稿')
+ await expect(dock.locator('[data-window][data-panel=todos]')).toHaveAttribute('data-running','true')
+ await expect(dock.locator('[data-system][draggable=false]')).toHaveCount(2)
+ await expect(dock).not.toHaveClass(/dock-dragging/)
+})
+
 test('Finder clipboard copies then cuts across workspaces without losing source data',async({page})=>{
  await page.setViewportSize({width:1280,height:900})
  await page.addInitScript(()=>{
@@ -2108,6 +2187,43 @@ test('explicit touch arrangement reorders only the projection and restores norma
   await expect(touch.getByRole('dialog',{name:'待办事项',exact:true})).toBeVisible()
   await cdp.detach()
  }finally{await context.close()}
+})
+
+test('auto-hide gives windows space without moving them on reveal and skips hidden minimize targets',async({page})=>{
+ await page.setViewportSize({width:1440,height:900})
+ await page.emulateMedia({reducedMotion:'no-preference'})
+ await page.addInitScript(()=>localStorage.setItem('inftab.preferences.v1',JSON.stringify({
+  dockItemIds:['todos'],dockAutoHide:true,dockMagnification:false,
+ })))
+ await page.goto('/')
+ const pin=page.locator('.home-dock [data-dock-item-id=todos]')
+ const tool=page.locator('.window-frame[data-panel=todos]')
+ await page.locator('.desktop-icon[data-item-id=todos]').click()
+ await tool.locator('.maximize').click()
+ const bottom=()=>tool.evaluate(el=>Math.round(el.getBoundingClientRect().bottom))
+ await expect.poll(bottom).toBe(852)
+ await expect(pin).not.toBeInViewport()
+ await tool.locator('.minimize').click()
+ await expect(tool).toHaveAttribute('inert','')
+ await expect(tool).not.toHaveClass(/dock-motion/)
+ await expect(tool).toHaveCSS('--window-end-scale','.97')
+ await expect(tool).toHaveCSS('--window-end-x','0px')
+ await expect(tool).toHaveCSS('--window-end-y','0px')
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport({ratio:1})
+ await pin.click()
+ await expect(tool).not.toHaveAttribute('inert','')
+ await expect.poll(bottom).toBe(852)
+ await page.mouse.move(720,150)
+ await expect(pin).not.toBeInViewport()
+ await page.mouse.move(720,899)
+ await expect(pin).toBeInViewport({ratio:1})
+ expect(await bottom()).toBe(852)
+ await page.getByRole('button',{name:'控制中心',exact:true}).click()
+ await page.locator('[data-control=dockAutoHide]').click()
+ await expect.poll(bottom).toBe(804)
+ await page.locator('[data-control=dockAutoHide]').click()
+ await expect.poll(bottom).toBe(852)
 })
 
 test('minimized tool targets its visible Dock entry and can restore immediately',async({page})=>{

@@ -740,12 +740,32 @@ button:not(.window-menu-item) + .window-menu-item,
   height: 72%;
   width: 1px;
   top: 14%;
-  left: -9px;
+  left: calc(-8px - var(--dock-gap) / 2);
+  border-radius: 1px;
+  pointer-events: none;
   background: color-mix(in srgb, var(--mac-ink) 32%, transparent);
   transform: translateX(calc(var(--dock-shift-x,0px) - (var(--dock-scale) - 1) * var(--dock-icon-size) / 2));
   box-shadow: 1px 0 var(--mac-reflection);
 }
 .mac-shell .dock-running-dot { background: var(--dock-dot); transform: translateX(calc(-50% + var(--dock-shift-x,0px))); bottom: -6px; }
+.mac-shell .dock-running-dot[data-state=current] { width: 8px; border-radius: 4px; }
+.mac-shell .dock-running-dot[data-state=minimized] { background: transparent; border: 1px solid var(--dock-dot); }
+.dock-remove-hint {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(var(--dock-item-size) + 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border: 1px solid var(--mac-glass-edge);
+  border-radius: 8px;
+  background: var(--mac-menu);
+  color: var(--mac-ink);
+  box-shadow: var(--mac-widget-shadow);
+  font-size: var(--mac-size-label);
+  white-space: nowrap;
+  pointer-events: none;
+}
 .mac-shell .home-dock-entry::before { font-weight: 500; }
 .mac-dock-context .dock-context-menu {
   --inset: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
@@ -839,19 +859,31 @@ button:not(.window-menu-item) + .window-menu-item,
 @media (hover:hover) and (pointer:fine) {
   .home-dock:not(.magnification-off) { --dock-pad: clamp(24px,6vw,78px); }
   .home-dock.is-magnifying::before { inset-inline: max(2px,calc(var(--dock-pad) - 9px - (var(--dock-lift) - 1)*var(--dock-item-size)*7)); }
-  .mac-shell:not(.compact) .home-dock.dock-auto-hide:not(:hover,:focus-within,.dock-menu-open,.dock-dragging) {
-    transform: translate(-50%,calc(100% + var(--dock-bottom) - 9px));
+  /* Extend the window bounds only. Keep the icon grid and widgets in place
+     even while the tray is revealed or Launchpad temporarily pins it. */
+  .mac-shell:not(.compact):has(.home-dock[data-auto-hide]) .desktop-layer {
+    bottom: calc(var(--dock-clearance) - 48px);
+    padding-bottom: 48px;
   }
-  .mac-shell:not(.compact) .home-dock.dock-auto-hide:not(:hover,:focus-within,.dock-menu-open,.dock-dragging)::after {
+  /* Counter the tray's travel so the bottom edge stays hit-testable during
+     both the hover delay and the slide, without covering the desktop above. */
+  .mac-shell:not(.compact) .home-dock.dock-auto-hide::after {
     content: "";
     position: absolute;
-    top: 3px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 34px;
-    height: 3px;
-    border-radius: 99px;
-    background: #fff9;
+    inset: 0;
+    z-index: -2;
+    pointer-events: auto;
+    transform: translateY(100%);
+    transition: inherit;
+  }
+  .mac-shell:not(.compact) .home-dock.dock-auto-hide:not(:hover,:focus-within,.dock-menu-open,.dock-dragging) {
+    --dock-hidden: 1;
+    --dock-wait: 260ms;
+    transform: translate(-50%,calc(100% + var(--dock-bottom) - 10px));
+  }
+  .mac-shell:not(.compact) .home-dock.dock-auto-hide:not(:hover,:focus-within,.dock-menu-open,.dock-dragging)::after {
+    transform: translateY(0);
+    background: linear-gradient(#ffffff80,#ffffff80) center 3px/34px 3px no-repeat;
   }
 }
 
@@ -1104,15 +1136,6 @@ button:not(.window-menu-item) + .window-menu-item,
 .home-dock::before, .home-dock-entry, .compact .home-dock-track { pointer-events: auto; }
 .home-dock:not(:hover,:focus-within,.is-magnifying,.dock-dragging) .home-dock-track {
   clip-path: inset(calc(100% - var(--dock-item-size) - 22px) calc(var(--dock-pad) - 10px) 0);
-}
-.home-dock.dock-auto-hide::after { pointer-events: auto; }
-@media (hover:hover) and (pointer:fine) {
-  .mac-shell:not(.compact) .home-dock.dock-auto-hide:not(:hover,:focus-within,.dock-menu-open,.dock-dragging)::after {
-    top: 0;
-    width: 100%;
-    height: 10px;
-    background: linear-gradient(#ffffff80,#ffffff80) center/34px 3px no-repeat;
-  }
 }
 @media (min-width:781px) and (pointer:fine) {
   .mac-shell:not(.compact) .desktop-layer:has(~ .search-area:not(.search-popup)):not(:has(.home-widget-shelf,.widget-placeholder))::before {

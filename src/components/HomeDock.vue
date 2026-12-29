@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { X } from '@lucide/vue'
 import { BuiltinIcon, launcherLabel } from './launcherIcons'
 import { closeMenuOnFocusout, navigateMenu } from './menuNavigation'
@@ -8,7 +8,7 @@ import { launcherPanel } from '../plugins/routes'
 import WindowMenu from '../shell/WindowMenu.vue'
 import type { DesktopWindow, WindowApp, WindowView } from '../desktop/windowManager'
 import { useDockPreview } from '../shell/shellState'
-import { applyDockDrop, describeDockDrop, dockPointerTarget, slotBounds, hasDockDragData, readDockDragId, setDockDragData, type DockDropHandler } from '../data/dockDrop'
+import { applyDockDrop, describeDockDrop, dockPointerTarget, dockRelease, unpinDockItem, slotBounds, hasDockDragData, readDockDragId, setDockDragData, type DockDropHandler } from '../data/dockDrop'
 
 const props = withDefaults(defineProps<{
   items: LauncherItem[]
@@ -53,6 +53,13 @@ function running(item: DockItem) {
   if (item.system === 'launchpad') return props.launchpad
   return !!props.view?.forApp(appId(item)).length
 }
+function indicator(item: DockItem) {
+  if (item.system === 'launchpad') return 'current'
+  const windows = props.view?.forApp(appId(item))
+  const group = item.windowId ? windows?.filter(w => w.id === item.windowId) : windows
+  if (group?.every(w => w.minimized)) return 'minimized'
+  if (!props.launchpad && group?.some(w => w.current)) return 'current'
+}
 function openItem(item: DockItem, event?: MouseEvent) {
   const finder = item.system === 'desktop:finder' && props.view?.forApp('finder').at(-1)
   if (finder) emit('activate', finder.id)
@@ -95,10 +102,12 @@ let suppressClick = false
 let suppressedClickPointerId: number | undefined
 let magnificationFrame = 0
 let pointerX = 0
+let pointerY: number | undefined
 let lastFrame = 0
 let dirty = false
 let hovering = false
-let geometry: { slots: HTMLElement[]; left: number; right: number; size: number; origin: number; pitch: number; radius: number } | undefined
+type Slot = { el: HTMLElement; x: number; size: number }
+let geometry: { slots: Slot[]; left: number; right: number; y: number } | undefined
 type Spring = { position: number; velocity: number; target: number }
 const springs = new Map<HTMLElement, Spring>()
 // Critical damping, exact integration; shared between magnification and reorder.
@@ -120,6 +129,8 @@ watch(() => props.launched, opened => {
     ?.animate?.({ translate: ['0', '0 -16px', '0'] }, { duration: 420, easing: 'ease-in-out' })
 }, { flush: 'post' })
 const dragId = ref<string>()
+const removing = ref(false)
+const nativeDrag = shallowRef<AbortController>()
 const dropTarget = useDockPreview()
 const moveAnnouncement = ref('')
 const failedIcons = ref<Record<string, string>>({})
@@ -150,7 +161,7 @@ function paintReorder(now: number) {
   if (reorders.size) reorderFrame = requestAnimationFrame(paintReorder)
 }
 watch(() => [props.magnificationEnabled, props.iconSize, props.iconGap], onResize)
-watch([() => props.items, () => props.launchpad, dragId, dropTarget], () => {
+watch([() => props.items, () => props.launchpad, nativeDrag, dropTarget], () => {
   if (folder.value) closeContextMenu()
 })
 watch(() => applications.value.map(item => item.system ?? item.windowId ?? item.id).join('|'), async (_, __, onCleanup) => {
@@ -182,11 +193,43 @@ watch(() => applications.value.map(item => item.system ?? item.windowId ?? item.
     reorderFrame = requestAnimationFrame(paintReorder)
   }
 })
+function beginDrag() {
+  endDrag()
+  clearDockMagnification()
+  nativeDrag.value = new AbortController()
+  const options = { signal: nativeDrag.value.signal }
+  window.addEventListener('blur', endDrag, options)
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') endDrag() }, { ...options, capture: true })
+  return options
+}
+// Let desktop and Finder drags reveal the tray, without arming removal.
+function revealForDrag(event: DragEvent) {
+  if (props.autoHide && !props.blocked && !dragId.value && !event.defaultPrevented && hasDockDragData(event.dataTransfer)) beginDrag()
+}
 function startDrag(event: DragEvent, id: string) {
+  if (props.blocked) return event.preventDefault()
+  const options = beginDrag()
   dragId.value = id
   suppressClick = true
-  clearDockMagnification()
   if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; setDockDragData(event.dataTransfer, id) }
+  const source = event.currentTarget as HTMLElement
+  const canRemove = (e: DragEvent) => !props.launchpad && !props.blocked && dockRelease(source, e.target) === 'remove'
+  window.addEventListener('dragleave', () => { removing.value = false }, options)
+  window.addEventListener('dragover', e => {
+    removing.value = canRemove(e)
+    if (!removing.value) return
+    dropTarget.value = undefined
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  }, options)
+  // Only an accepted desktop drop commits. A Dock drop runs dropItem first.
+  window.addEventListener('drop', e => {
+    if (removing.value && canRemove(e) && (!e.dataTransfer || readDockDragId(e.dataTransfer) === id)) {
+      e.preventDefault()
+      removePin(id)
+    }
+    endDrag()
+  }, options)
 }
 function previewDrop(event: DragEvent) {
   if (props.blocked || (!dragId.value && !hasDockDragData(event.dataTransfer))) return
@@ -201,7 +244,18 @@ function insertion(item: DockItem, index: number) {
   if (!target.id) return index === props.items.length + 1 && 'dock-drop-after'
   if (pinnedItem(item) && target.id === item.id) return target.after ? 'dock-drop-after' : 'dock-drop-before'
 }
-function endDrag() { dragId.value = undefined; dropTarget.value = undefined }
+function endDrag() {
+  nativeDrag.value?.abort()
+  nativeDrag.value = undefined
+  removing.value = false
+  dragId.value = dropTarget.value = undefined
+}
+function removePin(id: string) {
+  if (props.dockDrop) {
+    const result = props.dockDrop(id, unpinDockItem)
+    moveAnnouncement.value = describeDockDrop(props.launcherById?.get(id)?.title ?? '入口', result)
+  } else emit('remove', id)
+}
 function completeDrop(sourceId: string, targetId?: string, after = false) {
   const source = props.launcherById?.get(sourceId) ?? props.items.find(item => item.id === sourceId)
   if (props.blocked || (props.launcherById && !source)) return
@@ -300,8 +354,9 @@ function preventGestureClick(event: MouseEvent) {
 }
 
 function updateDockMagnification(event: PointerEvent) {
-  if (event.pointerType === 'touch' || dragId.value || dropTarget.value || contextItem.value || !props.magnificationEnabled || !dock.value) return
+  if (event.pointerType === 'touch' || nativeDrag.value || dropTarget.value || contextItem.value || !props.magnificationEnabled || !dock.value) return
   pointerX = event.clientX
+  pointerY = event.clientY
   hovering = dirty = true
   queueMagnification()
 }
@@ -313,22 +368,33 @@ function queueMagnification() {
 function paintMagnification(now: number) {
   magnificationFrame = 0
   if (!dock.value) return
+  const reduced = reducedMotion()
   if (dirty) {
     dirty = false
     if (!geometry) {
-      const slots = entries()
+      // Dividers add space only at group boundaries. Cache layout centers,
+      // independent of icon scale, displacement and the current FLIP transform.
+      const slots = entries().map(el => {
+        const { left, width } = slotBounds(el)
+        const size = width || 48
+        return { el, x: left + size / 2, size }
+      })
       if (!slots.length) { clearDockMagnification(); return }
-      const first = slotBounds(slots[0]!), last = slotBounds(slots.at(-1)!)
-      const size = first.width || 48
-      const pitch = (last.left - first.left) / Math.max(1, slots.length - 1)
+      const first = slots[0]!, last = slots.at(-1)!
+      const { top, height } = first.el.getBoundingClientRect()
       const bounds = dock.value.getBoundingClientRect()
-      geometry = { slots, size, origin: first.left + size / 2, pitch, radius: Math.max(size, pitch) * 3, left: bounds.width ? Math.max(0, first.left - bounds.left) : size * slots.length, right: bounds.width ? Math.max(0, bounds.right - last.right) : size * slots.length }
+      const left = first.x - first.size / 2 - bounds.left
+      const right = bounds.right - last.x - last.size / 2
+      // The track already clips an overflowing side. Do not let two clipped
+      // ends reduce the available expansion to zero midway through a scroll.
+      geometry = { slots, y: top + height / 2, left: bounds.width && left >= 0 ? left : Infinity, right: bounds.width && right >= 0 ? right : Infinity }
     }
-    const { slots, origin, pitch, radius } = geometry
-    slots.forEach((el, index) => {
-      const p = Math.max(0, 1 - Math.abs(pointerX - origin - index * pitch) / radius)
+    const { slots, y } = geometry
+    const dy = ((pointerY ?? y) - y) * 2
+    slots.forEach(({ el, x, size }) => {
+      const p = Math.max(0, 1 - Math.hypot(pointerX - x, dy) / (3 * (size + props.iconGap)))
       const state = springs.get(el) ?? { position: 1, velocity: 0, target: 1 }
-      state.target = hovering && !reducedMotion() ? 1 + .65 * p * p * (3 - 2 * p) : 1
+      state.target = hovering && !reduced ? 1 + .65 * p * p * (3 - 2 * p) : 1
       springs.set(el, state)
     })
   }
@@ -337,22 +403,21 @@ function paintMagnification(now: number) {
   // Time is milliseconds; w = .028/ms. No frame-rate-dependent Euler integration.
   const dt = lastFrame ? Math.min(64, Math.max(0, now - lastFrame)) : 16
   lastFrame = now
-  const reduced = reducedMotion()
-  const { slots, left, right, size } = geometry
+  const { slots, left, right } = geometry
   let moving = false
-  const scales = slots.map(el => {
+  const scales = slots.map(({ el }) => {
     const s = springs.get(el)!
     if (reduced) { s.position = s.target; s.velocity = 0 }
     else if (advanceSpring(s, dt, .028, .001)) moving = true
     return Math.max(1, Math.min(1.65, s.position))
   })
-  const expansion = scales.map(scale => (scale - 1) * Math.max(0, size - 4))
+  const expansion = scales.map((scale, i) => (scale - 1) * Math.max(0, slots[i]!.size - 4))
   const total = expansion.reduce((sum, value) => sum + value, 0)
   const factor = Math.min(1, (left + right) / (total || 1))
   let offset = Math.max(-left, Math.min(-total * factor / 2, right - total * factor))
   dock.value.classList.add('is-magnifying')
   dock.value.style.setProperty('--dock-lift', String(1 + (Math.max(...scales) - 1) * factor * .18))
-  slots.forEach((entry, index) => {
+  slots.forEach(({ el: entry }, index) => {
     const extra = expansion[index]! * factor
     entry.style.setProperty('--dock-scale', (1 + (scales[index]! - 1) * factor).toFixed(3))
     entry.style.setProperty('--dock-shift-x', `${(offset + extra / 2).toFixed(2)}px`)
@@ -420,6 +485,12 @@ function onResize() {
   closeContextMenu()
   clearDockMagnification()
 }
+function onScroll() {
+  if (!hovering) return onResize()
+  geometry = undefined
+  dirty = true
+  queueMagnification()
+}
 watch(()=>props.blocked,value=>{if(value){closeContextMenu();clearDockMagnification();cleanGestureListeners();gesture=undefined;endDrag();clearSuppressedClick();clearReorders()}})
 
 function focusMenu(index = 0) {
@@ -438,7 +509,7 @@ function browse(item?: LauncherItem) {
 
 function showContextMenu(event: Event, item: DockItem, expand = false) {
   event.preventDefault()
-  if (props.blocked || dragId.value || dropTarget.value) return
+  if (props.blocked || nativeDrag.value || dropTarget.value) return
   if (expand && folder.value && contextTrigger === event.currentTarget) return closeContextMenu(true)
   closeContextMenu()
   contextTrigger = event.currentTarget as HTMLElement
@@ -477,7 +548,7 @@ function togglePin() {
   const id = pinId.value
   if (!id || !contextItem.value) return
   const app = appId(contextItem.value)
-  if (pinned.value) emit('remove', id)
+  if (pinned.value) removePin(id)
   else completeDrop(id)
   closeContextMenu()
   // Pinning replaces the transient button and unpinning can recreate it.
@@ -488,6 +559,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', closeOnOutsideClick, true)
   window.addEventListener('click', closeOnOutsideClick, true)
   window.addEventListener('resize', onResize)
+  document.addEventListener('dragstart', revealForDrag)
   document.addEventListener('dragend', endDrag, true)
 })
 
@@ -495,6 +567,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', closeOnOutsideClick, true)
   window.removeEventListener('click', closeOnOutsideClick, true)
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('dragstart', revealForDrag)
   document.removeEventListener('dragend', endDrag, true)
   endDrag()
   cleanGestureListeners()
@@ -505,10 +578,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav ref="dock" :inert="(props.blocked)||undefined" class="home-dock" :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide && !launchpad, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': dragId || dropTarget }" :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }" aria-label="常驻 Dock" @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick" @dragleave="!dock?.contains($event.relatedTarget as Node) && (dropTarget = undefined)" @dragover="previewDrop" @drop="dropItem">
-    <span class="visually-hidden" role="status" aria-live="polite">{{ moveAnnouncement }}</span>
-    <div class="home-dock-track" @scroll.passive="onResize">
-      <div v-for="(item,index) in applications" :key="item.system ? -index-1 : item.windowId ?? item.id" class="home-dock-entry" :data-title="item.title" :class="[insertion(item, index), { 'dock-divider': index === 2 || index === items.length + 2, 'dock-drag-source': dragId === item.id }]">
+  <nav ref="dock" class="home-dock" aria-label="常驻 Dock" :inert="props.blocked || undefined" :data-auto-hide="props.autoHide || undefined"
+    :class="{ 'magnification-off': !props.magnificationEnabled, 'dock-auto-hide': props.autoHide && !launchpad, 'dock-menu-open': Boolean(contextItem), 'dock-dragging': nativeDrag || dropTarget }"
+    :style="{ '--dock-size-setting': `${props.iconSize}px`, '--dock-gap-setting': `${props.iconGap}px` }"
+    @pointerdown="startDockGesture" @pointermove="updateDockMagnification" @pointerleave="releaseDockMagnification" @click.capture="preventGestureClick"
+    @transitionend.self="hovering && onScroll()" @dragleave="!dock?.contains($event.relatedTarget as Node) && (dropTarget = undefined)" @dragover="previewDrop" @drop="dropItem">
+    <span :class="removing ? 'dock-remove-hint' : 'visually-hidden'" role="status" aria-live="polite">{{ removing ? '从 Dock 移除' : moveAnnouncement }}</span>
+    <div class="home-dock-track" @scroll.passive="onScroll">
+      <div v-for="(item,index) in applications" :key="item.system ? -index-1 : item.windowId ?? item.id" class="home-dock-entry" :data-title="item.title" :class="[insertion(item, index), { 'dock-divider': index === 2 || index === items.length + 2, 'dock-drag-source': pinnedItem(item) && dragId === item.id }]">
         <button
           type="button"
           class="home-dock-item"
@@ -536,7 +613,7 @@ onBeforeUnmount(() => {
             <img v-else-if="item.icon && failedIcons[item.id] !== item.icon" :src="item.icon" decoding="async" alt="" draggable="false" @error="failedIcons[item.id] = item.icon!" />
             <span v-else-if="!item.system">{{ item.mark }}</span>
           </span>
-          <span v-if="running(item)" class="dock-running-dot" aria-hidden="true"/>
+          <span v-if="running(item)" class="dock-running-dot" :data-state="indicator(item)" aria-hidden="true"/>
         </button>
       </div>
     </div>
